@@ -9,18 +9,23 @@ from pydantic import Field
 from libraries.core import ensure_directory_exists, load_local_models
 from libraries.schemas import (
     ArbitrationDecision,
+    ArtifactSelectionMode,
     BacktestRun,
     Company,
     EvidenceAssessment,
     Hypothesis,
     ResearchBrief,
+    SelectedArtifactSet,
     Signal,
     SignalBundle,
     SignalConflict,
     StrictModel,
 )
 from libraries.schemas.base import TimestampedModel
-from services.signal_arbitration.loaders import load_latest_signal_bundle
+from services.signal_arbitration.loaders import (
+    load_latest_signal_bundle,
+    load_signal_bundle_by_id,
+)
 from services.signal_arbitration.storage import load_models as load_signal_arbitration_models
 
 T = TypeVar("T", bound=TimestampedModel)
@@ -70,6 +75,12 @@ class LoadedPortfolioInputs(StrictModel):
         default_factory=list,
         description="Loader notes describing arbitration fallback or withheld inputs.",
     )
+    selected_artifacts: SelectedArtifactSet = Field(
+        default_factory=lambda: SelectedArtifactSet(
+            selection_mode=ArtifactSelectionMode.LATEST_FALLBACK
+        ),
+        description="Explicit record of which signal and bundle IDs were consumed and how.",
+    )
 
 
 def load_portfolio_inputs(
@@ -81,8 +92,15 @@ def load_portfolio_inputs(
     signal_arbitration_root: Path | None = None,
     company_id: str | None = None,
     as_of_time: datetime | None = None,
+    selected_signal_ids: list[str] | None = None,
+    signal_bundle_id: str | None = None,
 ) -> LoadedPortfolioInputs:
-    """Load persisted Day 5 and Day 6 artifacts needed for Day 7 workflows."""
+    """Load persisted Day 5 and Day 6 artifacts needed for Day 7 workflows.
+
+    When ``selected_signal_ids`` or ``signal_bundle_id`` are passed, those exact artifacts are
+    consumed and the selection is recorded as explicit. Otherwise the loader falls back to the
+    latest in-cutoff bundle and records ``LATEST_FALLBACK`` so the convenience is visible.
+    """
 
     ensure_directory_exists(signal_root, label="signal root")
     signals = _apply_signal_cutoff(
@@ -150,12 +168,38 @@ def load_portfolio_inputs(
     arbitration_decision = None
     signal_conflicts: list[SignalConflict] = []
     selected_signals = list(company_signals)
-    if signal_arbitration_root is not None and signal_arbitration_root.exists():
-        signal_bundle, arbitration_decision = load_latest_signal_bundle(
-            signal_arbitration_root=signal_arbitration_root,
-            company_id=resolved_company_id,
-            as_of_time=as_of_time,
+    if signal_bundle_id is not None and (
+        signal_arbitration_root is None or not signal_arbitration_root.exists()
+    ):
+        raise ValueError(
+            f"Selected signal bundle `{signal_bundle_id}` requires a signal arbitration root."
         )
+    if selected_signal_ids is not None:
+        missing_signal_ids = sorted(
+            set(selected_signal_ids) - {signal.signal_id for signal in company_signals}
+        )
+        if missing_signal_ids:
+            raise ValueError(
+                "Selected signals were not found for the company under the cutoff: "
+                + ", ".join(missing_signal_ids)
+            )
+    if signal_arbitration_root is not None and signal_arbitration_root.exists():
+        if signal_bundle_id is not None:
+            signal_bundle, arbitration_decision = load_signal_bundle_by_id(
+                signal_arbitration_root=signal_arbitration_root,
+                signal_bundle_id=signal_bundle_id,
+                as_of_time=as_of_time,
+            )
+            if signal_bundle.company_id != resolved_company_id:
+                raise ValueError(
+                    f"Selected signal bundle `{signal_bundle_id}` belongs to another company."
+                )
+        else:
+            signal_bundle, arbitration_decision = load_latest_signal_bundle(
+                signal_arbitration_root=signal_arbitration_root,
+                company_id=resolved_company_id,
+                as_of_time=as_of_time,
+            )
         if signal_bundle is None or arbitration_decision is None:
             notes.append(
                 "Signal arbitration bundle was unavailable; portfolio construction fell back to raw signals. This temporary raw-signal fallback remains review-bound."
@@ -199,6 +243,28 @@ def load_portfolio_inputs(
             "No signal arbitration root was supplied; portfolio construction used raw signals directly. This temporary raw-signal fallback remains review-bound."
         )
 
+    if selected_signal_ids is not None:
+        selected_signals = [
+            signal for signal in selected_signals if signal.signal_id in set(selected_signal_ids)
+        ]
+    explicit = selected_signal_ids is not None or signal_bundle_id is not None
+    if not explicit:
+        notes.append(
+            "No selected signal or bundle IDs were supplied; latest-artifact fallback was used and recorded as latest_fallback."
+        )
+    selected_artifacts = SelectedArtifactSet(
+        selection_mode=(
+            ArtifactSelectionMode.EXPLICIT if explicit else ArtifactSelectionMode.LATEST_FALLBACK
+        ),
+        signal_ids=sorted(signal.signal_id for signal in selected_signals),
+        signal_bundle_id=signal_bundle.signal_bundle_id if signal_bundle is not None else None,
+        arbitration_decision_id=(
+            arbitration_decision.arbitration_decision_id
+            if arbitration_decision is not None
+            else None
+        ),
+    )
+
     return LoadedPortfolioInputs(
         company_id=resolved_company_id,
         company=company,
@@ -221,6 +287,7 @@ def load_portfolio_inputs(
         research_briefs_by_id={brief.research_brief_id: brief for brief in research_briefs},
         latest_backtest_run=latest_backtest_run,
         notes=notes,
+        selected_artifacts=selected_artifacts,
     )
 
 

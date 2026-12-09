@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nexus Tensor Alpha · Research Console</title>
+  <link rel="stylesheet" href="console.css">
+</head>
+<body>
+  <header class="masthead" data-region="masthead">
+    <div class="masthead__brand">
+      <span class="wordmark">Nexus Tensor <em>Alpha</em></span>
+      <span class="masthead__sub">Research console</span>
+    </div>
+    <dl class="masthead__meta">
+      <div><dt>mode</dt><dd class="mono">read-only · local · paper-only</dd></div>
+      <div><dt>artifact root</dt><dd class="mono" id="artifact-root">—</dd></div>
+      <div><dt>system</dt><dd class="mono"><span class="dot" id="health-dot"></span><span id="health-status">—</span></dd></div>
+      <div><dt>loaded</dt><dd class="mono" id="loaded-at">—</dd></div>
+    </dl>
+    <button type="button" class="button" id="refresh">Refresh</button>
+  </header>
+
+  <main>
+    <section class="panel panel--pipeline" data-region="pipeline" aria-labelledby="pipeline-title">
+      <header class="panel__head">
+        <h2 id="pipeline-title">Pipeline</h2>
+        <p class="panel__note">Persisted artifacts per stage. Every arrow is a typed contract with provenance.</p>
+      </header>
+      <ol class="pipeline" id="pipeline"></ol>
+    </section>
+
+    <div class="grid">
+      <section class="panel panel--gate" data-region="gate" aria-labelledby="gate-title">
+        <header class="panel__head">
+          <h2 id="gate-title">Signal eligibility gate</h2>
+          <p class="panel__note">Portfolio construction consumes a signal only with an eligible decision under a versioned policy. Missing decision = ineligible.</p>
+        </header>
+        <div class="tally" id="gate-tally"></div>
+        <table class="table" id="gate-table">
+          <thead>
+            <tr><th>signal</th><th>outcome</th><th>stop</th><th>reasons</th><th>policy</th><th class="num">cutoff (UTC)</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </section>
+
+      <section class="panel panel--queue" data-region="queue" aria-labelledby="queue-title">
+        <header class="panel__head">
+          <h2 id="queue-title">Review queue</h2>
+          <p class="panel__note">Human decisions happen here first. Nothing is promoted automatically.</p>
+        </header>
+        <ul class="queue" id="queue"></ul>
+      </section>
+    </div>
+
+    <div class="grid grid--even">
+      <section class="panel" data-region="proposals" aria-labelledby="proposals-title">
+        <header class="panel__head">
+          <h2 id="proposals-title">Portfolio proposals</h2>
+        </header>
+        <table class="table" id="proposals-table">
+          <thead>
+            <tr><th>proposal</th><th>status</th><th class="num">ideas</th><th class="num">blocking</th><th class="num">gate decisions</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </section>
+
+      <section class="panel" data-region="paper" aria-labelledby="paper-title">
+        <header class="panel__head">
+          <h2 id="paper-title">Paper trades</h2>
+          <p class="panel__note">Simulated only. No broker connection exists.</p>
+        </header>
+        <table class="table" id="paper-table">
+          <thead>
+            <tr><th>trade</th><th>symbol</th><th>side</th><th>status</th><th class="num">notional (USD)</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </section>
+    </div>
+
+    <section class="panel" data-region="runs" aria-labelledby="runs-title">
+      <header class="panel__head">
+        <h2 id="runs-title">Recent runs</h2>
+        <p class="panel__note" id="alerts-note"></p>
+      </header>
+      <table class="table" id="runs-table">
+        <thead>
+          <tr><th>workflow</th><th>service</th><th>status</th><th>attention</th><th class="num">artifacts</th><th class="num">completed (UTC)</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </section>
+  </main>
+
+  <footer class="colophon">
+    <p>This console makes no write calls. Review actions, overrides, and approvals go through the API or CLI and are audited.</p>
+    <p>No performance claims are shown or implied. Backtests are exploratory; prices in the local demo are synthetic.</p>
+  </footer>
+
+  <script src="console.js" defer></script>
+</body>
+</html>

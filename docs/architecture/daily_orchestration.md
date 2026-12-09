@@ -123,6 +123,10 @@ Current interpretation:
 - `attention_required`
   - the workflow reached an explicit review or intervention stop
   - the default local path usually ends here because paper-trade creation remains approval-gated
+  - `ManualInterventionRequirement.stop_kind` says which kind of stop it is: `awaiting_review` for the normal proposal review gate, `blocked` for a hard block such as the signal eligibility gate leaving no eligible signal
+  - the default fixture run now ends `blocked`, because its candidate signal is neither review-approved nor validated
+
+The feature-signal step passes the research workflow's `research_brief_id`, and the portfolio step consumes the feature-signal step's `selected_artifacts` (signal IDs and bundle ID) instead of re-resolving the latest artifacts.
 
 ## Monitoring And Linkage
 

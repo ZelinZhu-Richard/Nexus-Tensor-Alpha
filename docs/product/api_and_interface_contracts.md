@@ -75,6 +75,7 @@ Preferred canonical routes:
 - `GET /system/version`
 - `GET /system/capabilities`
 - `GET /system/manifest`
+- `GET /system/artifact-inventory`
 - `GET /monitoring/run-summaries/recent`
 - `GET /monitoring/failures/recent`
 - `GET /monitoring/services`
@@ -82,6 +83,7 @@ Preferred canonical routes:
 - `GET /research/hypotheses`
 - `GET /research/briefs`
 - `GET /portfolio/proposals`
+- `GET /portfolio/signal-eligibility` (filters: `outcome`, `stop_kind`, `signal_id`)
 - `GET /portfolio/paper-trades`
 - `GET /reviews/queue`
 - `GET /reviews/context/{target_type}/{target_id}`
@@ -93,6 +95,8 @@ Preferred canonical routes:
 - `GET /reports/review-queue/latest`
 - `POST /workflows/demo/run`
 - `POST /workflows/daily/run`
+
+The read-only research console is served at `GET /console` (static files in `apps/research_console/static/`). It only calls the GET routes above.
 
 Compatibility aliases still exist for older unscoped paths such as `/health`, `/version`, `/hypotheses`, `/portfolio-proposals`, and `/paper-trades/proposals`, but the canonical namespaced routes are preferred.
 

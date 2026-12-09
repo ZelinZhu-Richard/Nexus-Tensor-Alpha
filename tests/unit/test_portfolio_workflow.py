@@ -4,16 +4,24 @@ import json
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+import pytest
+
 from libraries.schemas import (
     AblationView,
+    ArtifactSelectionMode,
     BacktestConfig,
     BenchmarkKind,
     ConstraintResult,
     DerivedArtifactValidationStatus,
+    DownstreamStopKind,
+    EligibilityOutcome,
     ExecutionAssumption,
     PortfolioConstraint,
+    ReviewDecision,
     ReviewOutcome,
+    ReviewTargetType,
     Signal,
+    SignalEligibilityReason,
     SignalStatus,
 )
 from libraries.schemas.base import ConstraintType, ProvenanceRecord
@@ -27,8 +35,13 @@ from pipelines.document_processing import (
 )
 from pipelines.portfolio import run_portfolio_review_pipeline
 from pipelines.signal_generation import run_feature_signal_pipeline
-from services.portfolio import PortfolioConstructionService, RunPortfolioWorkflowRequest
+from services.portfolio import (
+    PortfolioConstructionService,
+    RunPortfolioWorkflowRequest,
+    RunPortfolioWorkflowResponse,
+)
 from services.risk_engine.rules import evaluate_portfolio_risk
+from tests.conftest import GrantSignalOverride
 
 FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "ingestion"
 PRICE_FIXTURE_PATH = (
@@ -40,10 +53,92 @@ PRICE_FIXTURE_PATH = (
 FIXED_NOW = datetime(2026, 3, 17, 11, 0, tzinfo=UTC)
 
 
-def test_candidate_signal_creates_300bps_position_and_review_bound_proposal(
+def test_portfolio_refuses_unreviewed_signal(tmp_path: Path) -> None:
+    artifact_root = _build_full_stack(artifact_root=tmp_path / "artifacts")
+
+    response = run_portfolio_review_pipeline(
+        signal_root=artifact_root / "signal_generation",
+        research_root=artifact_root / "research",
+        ingestion_root=artifact_root / "ingestion",
+        backtesting_root=artifact_root / "backtesting",
+        output_root=artifact_root / "portfolio",
+        assumed_reference_prices={"APEX": 102.0},
+        clock=FrozenClock(FIXED_NOW),
+    )
+
+    workflow = response.portfolio_workflow
+    assert response.final_position_ideas == []
+    assert response.paper_trades == []
+    assert workflow.stop_kind is DownstreamStopKind.BLOCKED
+    assert len(workflow.signal_eligibility_decisions) == 1
+    decision = workflow.signal_eligibility_decisions[0]
+    assert decision.outcome is EligibilityOutcome.INELIGIBLE
+    assert {detail.reason for detail in decision.reasons} == {
+        SignalEligibilityReason.SIGNAL_NOT_REVIEW_APPROVED,
+        SignalEligibilityReason.SIGNAL_NOT_VALIDATED,
+    }
+    rejected = workflow.construction_decisions[0]
+    assert rejected.decision_outcome == "rejected"
+    assert {reason.reason_code for reason in rejected.proposal_rejection_reasons} == {
+        "eligibility_signal_not_review_approved",
+        "eligibility_signal_not_validated",
+    }
+    assert all(reason.blocking for reason in rejected.proposal_rejection_reasons)
+    assert any(
+        issue.startswith("no_eligible_signals")
+        for issue in response.final_portfolio_proposal.blocking_issues
+    )
+    assert response.final_portfolio_proposal.signal_eligibility_decision_ids == [
+        decision.signal_eligibility_decision_id
+    ]
+    persisted = artifact_root / "eligibility" / "signal_eligibility_decisions"
+    assert (persisted / f"{decision.signal_eligibility_decision_id}.json").exists()
+    assert workflow.selected_artifacts is not None
+    assert workflow.selected_artifacts.selection_mode is ArtifactSelectionMode.LATEST_FALLBACK
+
+
+def test_proposal_approval_cannot_bypass_signal_eligibility(tmp_path: Path) -> None:
+    artifact_root = _build_full_stack(artifact_root=tmp_path / "artifacts")
+
+    with pytest.raises(ValueError, match="Blocking portfolio proposals cannot be approved"):
+        run_portfolio_review_pipeline(
+            signal_root=artifact_root / "signal_generation",
+            research_root=artifact_root / "research",
+            ingestion_root=artifact_root / "ingestion",
+            backtesting_root=artifact_root / "backtesting",
+            output_root=artifact_root / "portfolio",
+            proposal_review_outcome=ReviewOutcome.APPROVE,
+            reviewer_id="pm_test",
+            review_notes=["Attempt to approve a proposal built from an unreviewed signal."],
+            assumed_reference_prices={"APEX": 102.0},
+            clock=FrozenClock(FIXED_NOW),
+        )
+
+    assert not list((artifact_root / "portfolio" / "paper_trades").glob("*.json"))
+
+
+def test_approved_status_without_persisted_review_decision_is_ineligible(
     tmp_path: Path,
 ) -> None:
     artifact_root = _build_full_stack(artifact_root=tmp_path / "artifacts")
+    _hand_edit_signal_to_approved_and_validated(artifact_root)
+
+    response = _run_workflow(artifact_root)
+
+    assert response.position_ideas == []
+    reasons = {
+        detail.reason for detail in response.signal_eligibility_decisions[0].reasons
+    }
+    assert reasons == {SignalEligibilityReason.SIGNAL_NOT_REVIEW_APPROVED}
+    assert response.stop_kind is DownstreamStopKind.AWAITING_REVIEW
+
+
+def test_overridden_candidate_signal_creates_300bps_position_and_review_bound_proposal(
+    tmp_path: Path,
+    grant_signal_override: GrantSignalOverride,
+) -> None:
+    artifact_root = _build_full_stack(artifact_root=tmp_path / "artifacts")
+    grant_signal_override(artifact_root, decided_at=FIXED_NOW)
 
     response = run_portfolio_review_pipeline(
         signal_root=artifact_root / "signal_generation",
@@ -87,6 +182,10 @@ def test_candidate_signal_creates_300bps_position_and_review_bound_proposal(
     assert response.final_position_ideas[0].position_sizing_rationale_id is not None
     assert response.paper_trades == []
     assert any("zero paper-trade candidates were created" in note for note in response.notes)
+    assert (
+        response.portfolio_workflow.signal_eligibility_decisions[0].outcome
+        is EligibilityOutcome.ELIGIBLE_BY_OVERRIDE
+    )
     assert any("proposal_status=pending_review" in note for note in response.notes)
     assert any("not replay-safe" in note for note in response.portfolio_workflow.notes)
     assert any("portfolio_analysis" in location.uri for location in response.storage_locations)
@@ -98,11 +197,8 @@ def test_candidate_signal_creates_300bps_position_and_review_bound_proposal(
 
 def test_approved_validated_signal_creates_500bps_position(tmp_path: Path) -> None:
     artifact_root = _build_full_stack(artifact_root=tmp_path / "artifacts")
-    signal_path = next((artifact_root / "signal_generation" / "signals").glob("*.json"))
-    payload = json.loads(signal_path.read_text(encoding="utf-8"))
-    payload["status"] = SignalStatus.APPROVED.value
-    payload["validation_status"] = DerivedArtifactValidationStatus.VALIDATED.value
-    signal_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    signal_id = _hand_edit_signal_to_approved_and_validated(artifact_root)
+    _persist_signal_approval(artifact_root, signal_id=signal_id)
 
     service = PortfolioConstructionService(clock=FrozenClock(FIXED_NOW))
     response = service.run_portfolio_workflow(
@@ -117,6 +213,7 @@ def test_approved_validated_signal_creates_500bps_position(tmp_path: Path) -> No
     )
 
     assert len(response.position_ideas) == 1
+    assert response.signal_eligibility_decisions[0].outcome is EligibilityOutcome.ELIGIBLE
     assert response.position_ideas[0].proposed_weight_bps == 500
     assert "Selected from raw signal" in response.position_ideas[0].selection_reason
     assert response.portfolio_attribution is not None
@@ -126,6 +223,7 @@ def test_approved_validated_signal_creates_500bps_position(tmp_path: Path) -> No
 
 def test_same_company_multi_signal_case_records_inclusion_and_rejection_decisions(
     tmp_path: Path,
+    grant_signal_override: GrantSignalOverride,
 ) -> None:
     artifact_root = _build_full_stack(artifact_root=tmp_path / "artifacts")
     signal_path = next((artifact_root / "signal_generation" / "signals").glob("*.json"))
@@ -146,6 +244,7 @@ def test_same_company_multi_signal_case_records_inclusion_and_rejection_decision
         competing_signal.model_dump_json(indent=2),
         encoding="utf-8",
     )
+    grant_signal_override(artifact_root, decided_at=FIXED_NOW)
 
     response = PortfolioConstructionService(clock=FrozenClock(FIXED_NOW)).run_portfolio_workflow(
         RunPortfolioWorkflowRequest(
@@ -185,11 +284,8 @@ def test_single_name_cap_creates_binding_constraint_result_and_sizing_rationale(
     tmp_path: Path,
 ) -> None:
     artifact_root = _build_full_stack(artifact_root=tmp_path / "artifacts")
-    signal_path = next((artifact_root / "signal_generation" / "signals").glob("*.json"))
-    payload = json.loads(signal_path.read_text(encoding="utf-8"))
-    payload["status"] = SignalStatus.APPROVED.value
-    payload["validation_status"] = DerivedArtifactValidationStatus.VALIDATED.value
-    signal_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    signal_id = _hand_edit_signal_to_approved_and_validated(artifact_root)
+    _persist_signal_approval(artifact_root, signal_id=signal_id)
     single_name_constraint = PortfolioConstraint(
         portfolio_constraint_id="constraint_single_name_cap_test",
         constraint_type=ConstraintType.SINGLE_NAME,
@@ -249,8 +345,12 @@ def test_monitor_signal_does_not_create_position_ideas(tmp_path: Path) -> None:
     assert response.paper_trades == []
 
 
-def test_missing_rationale_creates_blocking_risk_failure(tmp_path: Path) -> None:
+def test_missing_rationale_creates_blocking_risk_failure(
+    tmp_path: Path,
+    grant_signal_override: GrantSignalOverride,
+) -> None:
     artifact_root = _build_full_stack(artifact_root=tmp_path / "artifacts")
+    grant_signal_override(artifact_root, decided_at=FIXED_NOW)
     workflow = run_portfolio_review_pipeline(
         signal_root=artifact_root / "signal_generation",
         research_root=artifact_root / "research",
@@ -293,8 +393,12 @@ def test_missing_rationale_creates_blocking_risk_failure(tmp_path: Path) -> None
     assert any(check.blocking for check in result.risk_checks)
 
 
-def test_exposure_breach_blocks_paper_trades(tmp_path: Path) -> None:
+def test_exposure_breach_blocks_paper_trades(
+    tmp_path: Path,
+    grant_signal_override: GrantSignalOverride,
+) -> None:
     artifact_root = _build_full_stack(artifact_root=tmp_path / "artifacts")
+    grant_signal_override(artifact_root, decided_at=FIXED_NOW)
     constraint = PortfolioConstraint(
         portfolio_constraint_id="constraint_gross_test",
         constraint_type=ConstraintType.GROSS_EXPOSURE,
@@ -332,8 +436,10 @@ def test_exposure_breach_blocks_paper_trades(tmp_path: Path) -> None:
 
 def test_review_outcome_updates_portfolio_status_without_autoapproving_trades(
     tmp_path: Path,
+    grant_signal_override: GrantSignalOverride,
 ) -> None:
     artifact_root = _build_full_stack(artifact_root=tmp_path / "artifacts")
+    grant_signal_override(artifact_root, decided_at=FIXED_NOW)
 
     response = run_portfolio_review_pipeline(
         signal_root=artifact_root / "signal_generation",
@@ -351,6 +457,52 @@ def test_review_outcome_updates_portfolio_status_without_autoapproving_trades(
     assert response.final_portfolio_proposal.status.value == "approved"
     assert response.paper_trades
     assert all(trade.status.value == "proposed" for trade in response.paper_trades)
+
+
+def _run_workflow(artifact_root: Path) -> RunPortfolioWorkflowResponse:
+    return PortfolioConstructionService(clock=FrozenClock(FIXED_NOW)).run_portfolio_workflow(
+        RunPortfolioWorkflowRequest(
+            signal_root=artifact_root / "signal_generation",
+            research_root=artifact_root / "research",
+            ingestion_root=artifact_root / "ingestion",
+            backtesting_root=artifact_root / "backtesting",
+            output_root=artifact_root / "portfolio",
+            requested_by="unit_test",
+        )
+    )
+
+
+def _hand_edit_signal_to_approved_and_validated(artifact_root: Path) -> str:
+    """Simulate a status-only promotion with no review record behind it."""
+
+    signal_path = next((artifact_root / "signal_generation" / "signals").glob("*.json"))
+    payload = json.loads(signal_path.read_text(encoding="utf-8"))
+    payload["status"] = SignalStatus.APPROVED.value
+    payload["validation_status"] = DerivedArtifactValidationStatus.VALIDATED.value
+    signal_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return str(payload["signal_id"])
+
+
+def _persist_signal_approval(artifact_root: Path, *, signal_id: str) -> None:
+    """Persist the APPROVE review decision the eligibility gate requires."""
+
+    decision = ReviewDecision(
+        review_decision_id=make_canonical_id("review", signal_id, "approve"),
+        target_type=ReviewTargetType.SIGNAL,
+        target_id=signal_id,
+        reviewer_id="unit_test_reviewer",
+        outcome=ReviewOutcome.APPROVE,
+        decided_at=FIXED_NOW,
+        rationale="Unit test approval of a validated signal.",
+        provenance=ProvenanceRecord(processing_time=FIXED_NOW),
+        created_at=FIXED_NOW,
+        updated_at=FIXED_NOW,
+    )
+    destination = artifact_root / "review" / "review_decisions"
+    destination.mkdir(parents=True, exist_ok=True)
+    (destination / f"{decision.review_decision_id}.json").write_text(
+        decision.model_dump_json(indent=2), encoding="utf-8"
+    )
 
 
 def _build_full_stack(*, artifact_root: Path) -> Path:

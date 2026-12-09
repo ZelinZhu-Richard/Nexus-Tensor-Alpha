@@ -167,6 +167,11 @@ def run_end_to_end_demo(
         ablation_view=AblationView.TEXT_ONLY,
         requested_by=requested_by,
         clock=resolved_clock,
+        research_brief_id=(
+            research_response.research_brief.research_brief_id
+            if research_response.research_brief is not None
+            else None
+        ),
     )
     backtest_response = run_backtest_pipeline(
         signal_root=signal_root,
@@ -230,6 +235,8 @@ def run_end_to_end_demo(
         assumed_reference_prices={"APEX": 102.0},
         requested_by=requested_by,
         clock=resolved_clock,
+        selected_signal_ids=feature_signal_response.selected_artifacts.signal_ids,
+        signal_bundle_id=feature_signal_response.selected_artifacts.signal_bundle_id,
     )
 
     review_service = OperatorReviewService(clock=resolved_clock)

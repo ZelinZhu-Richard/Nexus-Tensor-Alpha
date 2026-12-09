@@ -31,6 +31,7 @@ from pipelines.document_processing import (
 )
 from pipelines.portfolio import run_portfolio_review_pipeline
 from pipelines.signal_generation import run_feature_signal_pipeline
+from tests.conftest import grant_signal_overrides
 
 client = TestClient(app)
 FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "ingestion"
@@ -52,7 +53,11 @@ def test_api_health_version_and_alias_routes() -> None:
     assert health_response.status_code == 200
     assert health_response.json()["data"]["status"] == "ok"
     assert alias_response.status_code == 200
-    assert alias_response.json()["data"] == health_response.json()["data"]
+    # Both calls read the live API clock, so timestamps differ by microseconds.
+    alias_data = alias_response.json()["data"]
+    health_data = health_response.json()["data"]
+    assert alias_data["status"] == health_data["status"]
+    assert set(alias_data) == set(health_data)
     assert version_response.status_code == 200
     assert version_response.json()["data"]["version"] == "0.1.0"
 
@@ -77,22 +82,26 @@ def test_system_manifest_and_capabilities_are_structured() -> None:
     assert any(item["kind"] == "service" and item["name"] == "monitoring" for item in descriptors)
     assert any(item["kind"] == "agent" for item in descriptors)
     assert any(item["kind"] == "workflow" and item["name"] == "demo_end_to_end" for item in descriptors)
+    # Service capabilities declare routes as `METHOD /path`, matching workflow descriptors.
     assert descriptors_by_name["monitoring"]["api_routes"] == [
-        "/system/health/details",
-        "/monitoring/run-summaries/recent",
-        "/monitoring/failures/recent",
-        "/monitoring/services",
+        "GET /system/health/details",
+        "GET /monitoring/run-summaries/recent",
+        "GET /monitoring/failures/recent",
+        "GET /monitoring/services",
     ]
-    assert descriptors_by_name["portfolio"]["api_routes"] == ["/portfolio/proposals"]
-    assert descriptors_by_name["paper_execution"]["api_routes"] == ["/portfolio/paper-trades"]
+    assert descriptors_by_name["portfolio"]["api_routes"] == ["GET /portfolio/proposals"]
+    assert descriptors_by_name["eligibility_gate"]["api_routes"] == [
+        "GET /portfolio/signal-eligibility"
+    ]
+    assert descriptors_by_name["paper_execution"]["api_routes"] == ["GET /portfolio/paper-trades"]
     assert descriptors_by_name["reporting"]["api_routes"] == [
-        "/reports/daily-system/latest",
-        "/reports/proposals/{portfolio_proposal_id}/scorecard",
-        "/reports/review-queue/latest",
+        "GET /reports/daily-system/latest",
+        "GET /reports/proposals/{portfolio_proposal_id}/scorecard",
+        "GET /reports/review-queue/latest",
     ]
     assert descriptors_by_name["research_orchestrator"]["api_routes"] == [
-        "/research/hypotheses",
-        "/research/briefs",
+        "GET /research/hypotheses",
+        "GET /research/briefs",
     ]
     assert descriptors_by_name["daily_workflow"]["cli_commands"] == [
         "nta daily run",
@@ -120,11 +129,14 @@ def test_system_manifest_and_capabilities_are_structured() -> None:
     manifest_workflows_by_name = {
         item["name"]: item for item in manifest["capabilities"] if item["kind"] == "workflow"
     }
-    assert manifest_capabilities_by_name["portfolio"]["api_routes"] == ["/portfolio/proposals"]
+    assert manifest_capabilities_by_name["portfolio"]["api_routes"] == ["GET /portfolio/proposals"]
     assert manifest_capabilities_by_name["paper_execution"]["api_routes"] == [
-        "/portfolio/paper-trades"
+        "GET /portfolio/paper-trades"
     ]
-    assert manifest_capabilities_by_name["monitoring"]["api_routes"][0] == "/system/health/details"
+    assert (
+        manifest_capabilities_by_name["monitoring"]["api_routes"][0]
+        == "GET /system/health/details"
+    )
     assert manifest_workflows_by_name["daily_workflow"]["cli_commands"] == [
         "nta daily run",
         "make daily-run",
@@ -324,7 +336,49 @@ def test_workflow_entrypoints_return_compact_invocation_results(
         get_settings.cache_clear()
 
 
-def _build_full_stack(*, artifact_root: Path, approve_proposal: bool = False) -> None:
+def test_signal_eligibility_endpoint_lists_and_filters_typed_decisions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    artifact_root = tmp_path / "artifacts"
+    monkeypatch.setenv("ARTIFACT_ROOT", str(artifact_root))
+    get_settings.cache_clear()
+    try:
+        _build_full_stack(artifact_root=artifact_root, grant_overrides=False)
+        _build_full_stack(artifact_root=artifact_root, grant_overrides=True)
+
+        all_response = client.get("/portfolio/signal-eligibility")
+        blocked_response = client.get("/portfolio/signal-eligibility?stop_kind=blocked")
+        override_response = client.get(
+            "/portfolio/signal-eligibility?outcome=eligible_by_override"
+        )
+        invalid_response = client.get("/portfolio/signal-eligibility?stop_kind=not_a_kind")
+
+        assert all_response.status_code == 200
+        payload = all_response.json()["data"]
+        assert payload["total"] == 2
+        assert payload["blocked_total"] == 1
+        assert payload["eligible_total"] == 1
+        blocked = blocked_response.json()["data"]["items"]
+        assert len(blocked) == 1
+        assert {reason["reason"] for reason in blocked[0]["reasons"]} == {
+            "signal_not_review_approved",
+            "signal_not_validated",
+        }
+        overridden = override_response.json()["data"]["items"]
+        assert len(overridden) == 1
+        assert overridden[0]["signal_eligibility_override_id"]
+        assert invalid_response.status_code == 422
+    finally:
+        get_settings.cache_clear()
+
+
+def _build_full_stack(
+    *,
+    artifact_root: Path,
+    approve_proposal: bool = False,
+    grant_overrides: bool = True,
+) -> None:
     run_fixture_ingestion_pipeline(
         fixtures_root=FIXTURE_ROOT,
         output_root=artifact_root / "ingestion",
@@ -355,6 +409,8 @@ def _build_full_stack(*, artifact_root: Path, approve_proposal: bool = False) ->
         backtest_config=_backtest_config(),
         clock=FrozenClock(FIXED_NOW),
     )
+    if grant_overrides:
+        grant_signal_overrides(artifact_root, decided_at=FIXED_NOW)
     run_portfolio_review_pipeline(
         signal_root=artifact_root / "signal_generation",
         research_root=artifact_root / "research",

@@ -28,6 +28,7 @@ from services.backtest_reconciliation import (
     BacktestReconciliationService,
     RunBacktestPaperReconciliationRequest,
 )
+from tests.conftest import grant_signal_overrides
 
 FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "ingestion"
 PRICE_FIXTURE_PATH = (
@@ -82,6 +83,7 @@ def test_reconciliation_requires_explicit_backtest_run_id_when_multiple_runs_exi
         backtest_config=_backtest_config(name_suffix="two"),
         clock=FrozenClock(FIXED_NOW),
     )
+    grant_signal_overrides(artifact_root, decided_at=FIXED_NOW)
     proposal_response = run_portfolio_review_pipeline(
         signal_root=artifact_root / "signal_generation",
         research_root=artifact_root / "research",

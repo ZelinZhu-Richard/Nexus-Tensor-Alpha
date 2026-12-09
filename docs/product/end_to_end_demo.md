@@ -137,6 +137,7 @@ Useful artifact categories:
 - `signal_arbitration/signal_bundles/`
 - `backtesting/runs/`
 - `ablation/ablation_results/`
+- `eligibility/signal_eligibility_decisions/`
 - `portfolio/portfolio_proposals/`
 - `portfolio_analysis/portfolio_attributions/`
 - `portfolio_analysis/stress_test_results/`
@@ -148,7 +149,9 @@ Useful artifact categories:
 - `audit/audit_logs/`
 - `monitoring/run_summaries/`
 
-`portfolio/paper_trades/` is only populated on an explicit approved-proposal path. The default demo does not create trade candidates.
+`portfolio/paper_trades/` is only populated on an explicit approved-proposal path. The default demo does not create trade candidates: its candidate signal fails the signal eligibility gate (`signal_not_review_approved`, `signal_not_validated`), so the proposal carries `no_eligible_signals` and the stop is typed `blocked`.
+
+The final proof appendix records an audited eligibility override for the arbitrated primary signal before it builds the approved proposal. That override waives only the two process reasons and is not a validation claim.
 
 The final proof path does populate the paper-ledger categories above, but only through explicit approval and explicit local lifecycle events.
 
@@ -160,7 +163,9 @@ Useful API inspection endpoints:
 - `/reviews/queue`
 - `/reviews/context/{target_type}/{target_id}`
 - `/portfolio/proposals`
+- `/portfolio/signal-eligibility`
 - `/portfolio/paper-trades`
+- `/console` (read-only research console)
 
 ## What The Demo Proves
 
@@ -184,5 +189,5 @@ Useful API inspection endpoints:
 - the demo is still single-company and local-filesystem-backed
 - pricing is synthetic
 - research, features, signals, and stress logic remain deterministic baselines
-- reviewed and evaluated eligibility is still not enforced as a true downstream promotion gate
+- signal eligibility is enforced, but with no validation producer the demo signal can only pass by explicit override
 - the demo uses real artifact flows, but not production operations infrastructure
