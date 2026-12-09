@@ -57,7 +57,12 @@ function emptyRow(columns, message) {
 }
 
 function renderMasthead(manifest, health) {
-  $("#artifact-root").textContent = manifest?.artifact_root ?? "—";
+  // Show only the tail of the artifact root so screen shares do not expose home paths;
+  // the full path stays available on hover.
+  const root = manifest?.artifact_root ?? "";
+  const tail = root.split("/").filter(Boolean).slice(-2).join("/");
+  $("#artifact-root").textContent = root ? `…/${tail}` : "—";
+  $("#artifact-root").title = root;
   const status = health?.status ?? "unknown";
   $("#health-status").textContent = `${status}${health ? ` · ${health.open_alert_count} open alerts` : ""}`;
   const dot = $("#health-dot");
