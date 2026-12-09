@@ -4,6 +4,8 @@
 
 Day 11 does not build a polished UI. It defines the service and API contract a future operator console will consume.
 
+Phase 2 adds a thin, read-only console on top of this contract at `/console` (`apps/research_console/README.md`). It shows the review queue, signal eligibility decisions (blocked vs awaiting review, typed reasons, waived reasons), proposals, paper trades and run health. It never calls the write routes below. Operator actions still go through the API or CLI so they stay audited.
+
 The console contract is built around two concepts:
 
 - queue listing

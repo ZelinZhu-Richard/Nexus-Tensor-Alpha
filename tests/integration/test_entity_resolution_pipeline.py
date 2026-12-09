@@ -23,6 +23,7 @@ from pipelines.document_processing import (
 from pipelines.portfolio import run_portfolio_review_pipeline
 from pipelines.signal_generation import run_feature_signal_pipeline
 from services.entity_resolution.storage import load_models
+from tests.conftest import grant_signal_overrides
 
 FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "ingestion"
 PRICE_FIXTURE_PATH = (
@@ -69,6 +70,7 @@ def test_entity_resolution_links_hold_through_signal_and_portfolio_workflows(
         backtest_config=_backtest_config(),
         clock=FrozenClock(FIXED_NOW),
     )
+    grant_signal_overrides(artifact_root, decided_at=FIXED_NOW)
     portfolio_response = run_portfolio_review_pipeline(
         signal_root=artifact_root / "signal_generation",
         research_root=artifact_root / "research",

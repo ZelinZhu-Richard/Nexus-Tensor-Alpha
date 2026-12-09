@@ -42,6 +42,7 @@ from services.paper_ledger import (
     RecordLifecycleEventRequest,
     RecordTradeOutcomeRequest,
 )
+from tests.conftest import grant_signal_overrides
 
 FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "ingestion"
 PRICE_FIXTURE_PATH = (
@@ -58,6 +59,7 @@ def test_paper_trade_approval_creates_position_state_and_followup_when_materiali
 ) -> None:
     artifact_root = tmp_path / "artifacts"
     _build_full_stack(artifact_root=artifact_root)
+    grant_signal_overrides(artifact_root, decided_at=FIXED_NOW)
     response = run_portfolio_review_pipeline(
         signal_root=artifact_root / "signal_generation",
         research_root=artifact_root / "research",
@@ -102,6 +104,7 @@ def test_paper_ledger_tracks_lifecycle_outcome_and_daily_summary_back_to_review_
 ) -> None:
     artifact_root = tmp_path / "artifacts"
     _build_full_stack(artifact_root=artifact_root)
+    grant_signal_overrides(artifact_root, decided_at=FIXED_NOW)
     pipeline_response = run_portfolio_review_pipeline(
         signal_root=artifact_root / "signal_generation",
         research_root=artifact_root / "research",

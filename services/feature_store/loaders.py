@@ -68,8 +68,13 @@ def load_feature_mapping_inputs(
     ingestion_root: Path | None = None,
     company_id: str | None = None,
     as_of_time: datetime | None = None,
+    research_brief_id: str | None = None,
 ) -> LoadedFeatureMappingInputs:
-    """Load the best available research slice and optional parsing context for one company."""
+    """Load the research slice and optional parsing context for one company.
+
+    When ``research_brief_id`` is given, that exact brief is used and must be visible at the
+    cutoff. Otherwise the newest in-cutoff brief is used as a local-development fallback.
+    """
 
     ensure_directory_exists(research_root, label="research root")
     research_briefs = _apply_created_at_cutoff(
@@ -114,7 +119,20 @@ def load_feature_mapping_inputs(
             message += f" No assessment was available at `{as_of_time.isoformat()}`."
         raise ValueError(message)
 
-    latest_brief = max(company_briefs, key=lambda brief: brief.created_at) if company_briefs else None
+    if research_brief_id is not None:
+        latest_brief = next(
+            (brief for brief in company_briefs if brief.research_brief_id == research_brief_id),
+            None,
+        )
+        if latest_brief is None:
+            raise ValueError(
+                f"Selected research brief `{research_brief_id}` was not found for "
+                f"`{resolved_company_id}` under the current cutoff."
+            )
+    else:
+        latest_brief = (
+            max(company_briefs, key=lambda brief: brief.created_at) if company_briefs else None
+        )
     if latest_brief is not None:
         hypothesis = _find_by_id(
             hypotheses, "hypothesis_id", latest_brief.hypothesis_id, resolved_company_id

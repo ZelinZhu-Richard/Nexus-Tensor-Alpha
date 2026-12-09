@@ -98,6 +98,10 @@ class RunFeatureMappingRequest(StrictModel):
         default=AblationView.TEXT_ONLY,
         description="Requested ablation slice for feature generation.",
     )
+    research_brief_id: str | None = Field(
+        default=None,
+        description="Explicitly selected research brief. Omit only for latest-brief fallback.",
+    )
     requested_by: str = Field(description="Requester identifier.")
 
 
@@ -254,6 +258,7 @@ class FeatureStoreService(BaseService):
                 ),
                 company_id=request.company_id,
                 as_of_time=request.as_of_time,
+                research_brief_id=request.research_brief_id,
             )
             input_validation = quality_service.validate_feature_mapping_inputs(
                 inputs=inputs,

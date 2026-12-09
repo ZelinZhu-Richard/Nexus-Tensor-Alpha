@@ -14,6 +14,7 @@ from libraries.schemas import (
     ConstraintResult,
     ConstraintSet,
     ConstructionDecision,
+    DownstreamStopKind,
     PortfolioAttribution,
     PortfolioConstraint,
     PortfolioProposal,
@@ -26,8 +27,11 @@ from libraries.schemas import (
     RefusalReason,
     RiskCheck,
     ScenarioDefinition,
+    SelectedArtifactSet,
     SelectionConflict,
     SelectionRule,
+    SignalEligibilityDecision,
+    SignalEligibilityPolicy,
     StressTestResult,
     StressTestRun,
     StrictModel,
@@ -36,6 +40,7 @@ from libraries.schemas import (
 from libraries.schemas.base import ProvenanceRecord
 from libraries.utils import make_prefixed_id
 from services.data_quality import DataQualityService
+from services.eligibility_gate import EligibilityGateService, EvaluateSignalEligibilityRequest
 from services.portfolio.construction import (
     build_exposure_summary,
     build_portfolio_proposal,
@@ -112,6 +117,34 @@ class RunPortfolioWorkflowRequest(StrictModel):
     proposal_name: str | None = Field(
         default=None,
         description="Optional human-readable proposal name. Defaults to a company-scoped name.",
+    )
+    selected_signal_ids: list[str] | None = Field(
+        default=None,
+        description="Explicitly selected signal IDs. Omit only for local latest-artifact fallback.",
+    )
+    signal_bundle_id: str | None = Field(
+        default=None,
+        description="Explicitly selected signal bundle ID. Omit only for local latest-artifact fallback.",
+    )
+    eligibility_policy: SignalEligibilityPolicy | None = Field(
+        default=None,
+        description="Signal eligibility policy. Defaults to the strict versioned v1 policy.",
+    )
+    review_root: Path | None = Field(
+        default=None,
+        description="Review artifact root. Defaults to the sibling `review` workspace directory.",
+    )
+    evaluation_root: Path | None = Field(
+        default=None,
+        description="Evaluation artifact root. Defaults to the sibling `evaluation` directory.",
+    )
+    red_team_root: Path | None = Field(
+        default=None,
+        description="Red-team artifact root. Defaults to the sibling `red_team` directory.",
+    )
+    eligibility_root: Path | None = Field(
+        default=None,
+        description="Eligibility artifact root. Defaults to the sibling `eligibility` directory.",
     )
     requested_by: str = Field(description="Requester identifier.")
 
@@ -200,6 +233,18 @@ class RunPortfolioWorkflowResponse(StrictModel):
         default=None,
         description="Primary refusal reason when portfolio proposal generation was blocked.",
     )
+    signal_eligibility_decisions: list[SignalEligibilityDecision] = Field(
+        default_factory=list,
+        description="Persisted eligibility decisions for every candidate signal.",
+    )
+    selected_artifacts: SelectedArtifactSet | None = Field(
+        default=None,
+        description="Explicit record of the signal and bundle IDs consumed.",
+    )
+    stop_kind: DownstreamStopKind = Field(
+        default=DownstreamStopKind.CLEAR,
+        description="Typed downstream stop: clear, awaiting_review, or blocked.",
+    )
 
 
 class PortfolioConstructionService(BaseService):
@@ -271,6 +316,8 @@ class PortfolioConstructionService(BaseService):
             signal_arbitration_root=request.signal_arbitration_root,
             company_id=request.company_id,
             as_of_time=request.as_of_time,
+            selected_signal_ids=request.selected_signal_ids,
+            signal_bundle_id=request.signal_bundle_id,
         )
         notes = [f"requested_by={request.requested_by}"]
         notes.extend(inputs.notes)
@@ -302,6 +349,52 @@ class PortfolioConstructionService(BaseService):
             name=proposal_name,
             as_of_time=as_of_time,
         )
+        output_root = request.output_root or (get_settings().resolved_artifact_root / "portfolio")
+        portfolio_workspace = resolve_artifact_workspace_from_stage_root(output_root)
+        arbitration_withheld = (
+            inputs.signal_bundle is not None
+            and inputs.arbitration_decision is not None
+            and inputs.arbitration_decision.selected_primary_signal_id is None
+        )
+        # Eligibility is decided at the explicit cutoff when one is given. Without one, the
+        # decision is made "now" on the injected clock: latest-artifact mode is already
+        # flagged as not replay-safe, and review state that exists now must be visible.
+        eligibility_cutoff = request.as_of_time or self.clock.now()
+        eligibility_response = EligibilityGateService(clock=self.clock).evaluate_signals(
+            EvaluateSignalEligibilityRequest(
+                signals=inputs.signals,
+                as_of_time=eligibility_cutoff,
+                policy=request.eligibility_policy,
+                selected_signal_ids=request.selected_signal_ids,
+                arbitration_withheld=arbitration_withheld,
+                review_root=request.review_root or portfolio_workspace.review_root,
+                portfolio_root=output_root,
+                evaluation_root=request.evaluation_root or portfolio_workspace.evaluation_root,
+                red_team_root=request.red_team_root or portfolio_workspace.red_team_root,
+                eligibility_root=request.eligibility_root or portfolio_workspace.eligibility_root,
+                workflow_run_id=portfolio_workflow_id,
+                requested_by=request.requested_by,
+            )
+        )
+        eligibility_decisions = eligibility_response.decisions
+        eligibility_by_signal_id = {
+            decision.signal_id: decision for decision in eligibility_decisions
+        }
+        eligible_signal_ids = sorted(
+            decision.signal_id for decision in eligibility_decisions if decision.is_eligible
+        )
+        notes.append(
+            f"signal_eligibility_policy={eligibility_response.policy.policy_version}"
+        )
+        notes.append(
+            f"selection_mode={inputs.selected_artifacts.selection_mode.value}"
+        )
+        for eligibility_decision in eligibility_decisions:
+            notes.append(
+                "signal_eligibility="
+                f"{eligibility_decision.signal_id}:{eligibility_decision.outcome.value}:"
+                f"{eligibility_decision.stop_kind.value}"
+            )
         selection_result = build_portfolio_selection(
             inputs=inputs,
             proposal_id=proposal_id,
@@ -309,6 +402,7 @@ class PortfolioConstructionService(BaseService):
             as_of_time=as_of_time,
             clock=self.clock,
             workflow_run_id=portfolio_workflow_id,
+            eligibility_by_signal_id=eligibility_by_signal_id,
         )
         position_ideas = selection_result.position_ideas
         notes.extend(selection_result.notes)
@@ -342,7 +436,6 @@ class PortfolioConstructionService(BaseService):
             workflow_run_id=portfolio_workflow_id,
         )
 
-        output_root = request.output_root or (get_settings().resolved_artifact_root / "portfolio")
         signal_map = {signal.signal_id: signal for signal in inputs.signals}
         proposal_source_reference_ids = sorted(
             {
@@ -379,6 +472,7 @@ class PortfolioConstructionService(BaseService):
                 conflict.selection_conflict_id for conflict in selection_result.selection_conflicts
             ],
             *[signal.signal_id for signal in inputs.signals],
+            *[decision.signal_eligibility_decision_id for decision in eligibility_decisions],
             *(
                 [inputs.signal_bundle.signal_bundle_id]
                 if inputs.signal_bundle is not None
@@ -403,7 +497,6 @@ class PortfolioConstructionService(BaseService):
                 )
             }
         )
-        portfolio_workspace = resolve_artifact_workspace_from_stage_root(output_root)
         quality_root = portfolio_workspace.data_quality_root
         portfolio_analysis_root = (
             request.portfolio_analysis_root or portfolio_workspace.portfolio_analysis_root
@@ -463,14 +556,26 @@ class PortfolioConstructionService(BaseService):
                 requested_by=request.requested_by,
             )
         )
+        blocking_issues = list(risk_response.blocking_issues)
+        if inputs.signals and not eligible_signal_ids:
+            blocking_issues.append(
+                "no_eligible_signals: no candidate signal passed the signal eligibility gate."
+            )
         proposal = proposal.model_copy(
             update={
                 "risk_checks": risk_response.risk_checks,
-                "blocking_issues": risk_response.blocking_issues,
+                "blocking_issues": blocking_issues,
+                "signal_eligibility_decision_ids": [
+                    decision.signal_eligibility_decision_id for decision in eligibility_decisions
+                ],
                 "updated_at": risk_response.evaluated_at,
             }
         )
-        notes.extend(risk_response.blocking_issues)
+        notes.extend(blocking_issues)
+        stop_kind = _resolve_stop_kind(
+            eligibility_decisions=eligibility_decisions,
+            eligible_signal_ids=eligible_signal_ids,
+        )
 
         store = LocalPortfolioArtifactStore(root=output_root, clock=self.clock)
         storage_locations: list[ArtifactStorageLocation] = [
@@ -585,6 +690,9 @@ class PortfolioConstructionService(BaseService):
             validation_gate=validation_result.validation_gate,
             quality_decision=validation_result.validation_gate.decision,
             refusal_reason=validation_result.validation_gate.refusal_reason,
+            signal_eligibility_decisions=eligibility_decisions,
+            selected_artifacts=inputs.selected_artifacts,
+            stop_kind=stop_kind,
         )
 
     def _persist_model(
@@ -604,6 +712,29 @@ class PortfolioConstructionService(BaseService):
             model=model,
             source_reference_ids=source_reference_ids,
         )
+
+
+def _resolve_stop_kind(
+    *,
+    eligibility_decisions: list[SignalEligibilityDecision],
+    eligible_signal_ids: list[str],
+) -> DownstreamStopKind:
+    """Resolve the proposal-level stop kind from per-signal eligibility decisions.
+
+    A proposal with at least one eligible signal still waits on normal proposal review. A
+    proposal with none is blocked unless every ineligible signal is merely awaiting review.
+    """
+
+    if eligible_signal_ids:
+        return DownstreamStopKind.AWAITING_REVIEW
+    if not eligibility_decisions:
+        return DownstreamStopKind.BLOCKED
+    if all(
+        decision.stop_kind is DownstreamStopKind.AWAITING_REVIEW
+        for decision in eligibility_decisions
+    ):
+        return DownstreamStopKind.AWAITING_REVIEW
+    return DownstreamStopKind.BLOCKED
 
 
 class _ProvenancedModel(Protocol):

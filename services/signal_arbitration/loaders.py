@@ -127,6 +127,47 @@ def load_latest_signal_bundle(
     return bundle, decisions.get(bundle.arbitration_decision_id)
 
 
+def load_signal_bundle_by_id(
+    *,
+    signal_arbitration_root: Path,
+    signal_bundle_id: str,
+    as_of_time: datetime | None = None,
+) -> tuple[SignalBundle, ArbitrationDecision | None]:
+    """Load one explicitly selected signal bundle and its arbitration decision.
+
+    Raises when the bundle does not exist or was created after ``as_of_time``: an explicit
+    selection that is not visible at the cutoff is a caller error, not a fallback case.
+    """
+
+    bundle = next(
+        (
+            candidate
+            for candidate in load_models(
+                root=signal_arbitration_root,
+                category="signal_bundles",
+                model_cls=SignalBundle,
+            )
+            if candidate.signal_bundle_id == signal_bundle_id
+        ),
+        None,
+    )
+    if bundle is None:
+        raise ValueError(f"Selected signal bundle `{signal_bundle_id}` was not found.")
+    if as_of_time is not None and bundle.created_at > as_of_time:
+        raise ValueError(
+            f"Selected signal bundle `{signal_bundle_id}` was created after the cutoff."
+        )
+    decisions = {
+        decision.arbitration_decision_id: decision
+        for decision in load_models(
+            root=signal_arbitration_root,
+            category="arbitration_decisions",
+            model_cls=ArbitrationDecision,
+        )
+    }
+    return bundle, decisions.get(bundle.arbitration_decision_id)
+
+
 def _apply_created_at_cutoff(
     artifacts: list[TArtifact],
     *,

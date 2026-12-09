@@ -8,6 +8,8 @@ Its purpose is to finish the trust-critical research boundary work that the firs
 
 ## 1. Downstream Eligibility Enforcement And Selected-Artifact Discipline
 
+Status: `In Progress`. The gate, typed stop kinds, and explicit selected IDs through the portfolio path have landed (`docs/risk/signal_eligibility_gate.md`). Still open: a validation producer, ID-driven backtesting and reconciliation, and operator-facing override actions.
+
 - Why it matters: the current repo is still weakest where candidate artifacts can move too far downstream by convention.
 - Weakness addressed: missing reviewed-and-evaluated eligibility gate and incomplete selected-artifact enforcement.
 - Done means: portfolio construction can only consume explicitly eligible signal artifacts, blocked state is typed and visible, and downstream workflows carry selected artifact IDs instead of relying on latest-artifact convenience.
@@ -56,6 +58,8 @@ Its purpose is to finish the trust-critical research boundary work that the firs
 - Still should not be claimed: longer paper operations still do not equal broker-verified performance.
 
 ## 8. Deeper Operator Console And Stronger Reporting
+
+Status: `In Progress`. A thin, read-only console (`/console`) now shows the pipeline, eligibility decisions, review queue, proposals, paper trades, and run health from the existing API.
 
 - Why it matters: the repo has a serious summary layer, but operators still have to assemble too much context manually.
 - Weakness addressed: reporting is grounded but still local and relatively thin for operational triage.

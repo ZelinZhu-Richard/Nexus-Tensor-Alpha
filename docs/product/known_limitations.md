@@ -8,20 +8,20 @@ These are not bugs to hide with wording. They are real boundaries in the current
 
 ## Data Quality And Contract Enforcement
 
-- Data-quality gates exist, but they do not replace the missing downstream eligibility gate.
+- A downstream signal eligibility gate now exists (`docs/risk/signal_eligibility_gate.md`), but no validation producer does yet, so no signal becomes eligible through the normal path without an audited reviewer override.
 - Refusal and quarantine behavior are strongest at structural boundaries, not yet at every policy boundary.
 - Some workflows still rely on local artifact-root conventions to find inputs.
 
 ## Temporal Selection And Replay Discipline
 
-- Full selected-artifact or snapshot-native downstream selection is not complete across research -> feature -> signal -> portfolio.
-- Some loaders remain cutoff-aware or latest-artifact-aware instead of being driven by an explicit selected slice.
+- Selected-artifact IDs now flow research brief -> features -> signals -> bundle -> portfolio in the demo, final proof, and daily workflow, but snapshot-native selection is not complete.
+- Backtesting, reconciliation, and reporting loaders still fall back to the latest artifact when no ID is passed; portfolio callers that omit IDs are recorded as `latest_fallback`.
 - The repo is better on timing correctness than on replay-complete selection discipline.
 
 ## Evaluation And Readiness
 
 - Evaluation, reconciliation, reporting, and paper-ledger followups are mostly inspectable rather than policy-driving.
-- The repo still lacks a true reviewed-and-evaluated downstream eligibility artifact.
+- Blocking evaluation failure cases and red-team violations now block signal eligibility; other evaluation outputs remain advisory.
 - Backtests remain exploratory and should not be treated as proof of signal validity.
 
 ## Portfolio And Risk
@@ -40,7 +40,8 @@ These are not bugs to hide with wording. They are real boundaries in the current
 
 - Reporting artifacts are grounded and useful, but they do not replace source truth.
 - The API and CLI are local inspection surfaces, not a secure multi-user control plane.
-- `attention_required` is still the main visible stop-state enum, so reviewers must inspect notes and manual-intervention reasons to distinguish a healthy review gate from a harder blocked stop.
+- `attention_required` is still the workflow-level stop status. Typed `stop_kind` (`awaiting_review` or `blocked`) now exists on eligibility decisions, the portfolio workflow response, and daily-workflow manual-intervention requirements, but not yet on every workflow surface.
+- The research console (`/console`) is read-only, local, and not access-controlled.
 
 ## Infrastructure And Operations
 

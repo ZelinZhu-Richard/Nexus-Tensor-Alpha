@@ -84,6 +84,14 @@ class RunSignalGenerationWorkflowRequest(StrictModel):
         default=AblationView.TEXT_ONLY,
         description="Requested ablation slice for signal generation.",
     )
+    research_brief_id: str | None = Field(
+        default=None,
+        description="Explicitly selected research brief. Omit only for latest-brief fallback.",
+    )
+    feature_ids: list[str] | None = Field(
+        default=None,
+        description="Explicitly selected feature IDs. Omit to use all in-cutoff company features.",
+    )
     requested_by: str = Field(description="Requester identifier.")
 
 
@@ -198,6 +206,8 @@ class SignalGenerationService(BaseService):
                 research_root=inferred_research_root,
                 company_id=request.company_id,
                 as_of_time=request.as_of_time,
+                research_brief_id=request.research_brief_id,
+                feature_ids=request.feature_ids,
             )
             result = build_candidate_signals(
                 inputs=inputs,
