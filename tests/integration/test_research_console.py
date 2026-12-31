@@ -6,7 +6,6 @@ import re
 from pathlib import Path
 
 import pytest
-from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from apps.api.main import RESEARCH_CONSOLE_DIR, app
@@ -41,11 +40,7 @@ def test_console_is_served_with_assets() -> None:
 
 
 def test_console_only_calls_registered_get_routes() -> None:
-    get_routes = {
-        route.path
-        for route in app.routes
-        if isinstance(route, APIRoute) and "GET" in route.methods
-    }
+    get_routes = {path for path, methods in app.openapi()["paths"].items() if "get" in methods}
     endpoints = _console_endpoints()
 
     assert endpoints, "console.js declares no endpoints"

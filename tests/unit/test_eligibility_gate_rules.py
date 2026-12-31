@@ -40,6 +40,7 @@ from services.eligibility_gate import (
     default_signal_eligibility_policy,
     evaluate_signal_eligibility,
 )
+from services.eligibility_gate.loaders import load_eligibility_context
 
 CUTOFF = datetime(2026, 4, 1, 12, 0, tzinfo=UTC)
 EARLIER = CUTOFF - timedelta(hours=2)
@@ -200,6 +201,64 @@ def test_future_artifacts_never_leak_into_the_decision() -> None:
     assert decision.review_decision_id is None
     assert decision.failure_case_ids == []
     assert decision.guardrail_violation_ids == []
+
+
+@pytest.mark.parametrize("later_status", [SignalStatus.REJECTED, SignalStatus.CANDIDATE])
+def test_a_later_review_does_not_change_an_earlier_decision(later_status: SignalStatus) -> None:
+    approved = _approved_validated_signal()
+    approval = _review(approved, ReviewOutcome.APPROVE)
+    reviewed_later = approved.model_copy(update={"status": later_status, "updated_at": LATER})
+
+    before = _evaluate(approved, review_decisions=[approval])
+    replayed = _evaluate(reviewed_later, review_decisions=[approval])
+
+    assert replayed.outcome is EligibilityOutcome.ELIGIBLE
+    assert replayed.signal_eligibility_decision_id == before.signal_eligibility_decision_id
+
+
+def test_a_later_approval_does_not_hide_an_earlier_rejection() -> None:
+    signal = _approved_validated_signal().model_copy(update={"updated_at": LATER})
+    rejection = _review(signal, ReviewOutcome.REJECT)
+    escalation = _review(signal, ReviewOutcome.ESCALATE, decided_at=CUTOFF)
+
+    decision = _evaluate(signal, review_decisions=[rejection, escalation])
+
+    assert R.SIGNAL_REVIEW_REJECTED in {detail.reason for detail in decision.reasons}
+    assert decision.stop_kind is DownstreamStopKind.BLOCKED
+
+
+def test_a_rejection_before_the_cutoff_still_blocks() -> None:
+    signal = _approved_validated_signal().model_copy(update={"status": SignalStatus.REJECTED})
+
+    decision = _evaluate(signal, review_decisions=[_review(signal, ReviewOutcome.APPROVE)])
+
+    assert R.SIGNAL_REVIEW_REJECTED in {detail.reason for detail in decision.reasons}
+
+
+def test_red_team_findings_on_a_corrupted_clone_do_not_block_the_real_signal(
+    tmp_path: Path,
+) -> None:
+    signal = _approved_validated_signal()
+    folder = tmp_path / "guardrail_violations"
+    folder.mkdir()
+
+    def blocking_ids(violation: GuardrailViolation) -> list[str]:
+        (folder / "violation.json").write_text(violation.model_dump_json(), encoding="utf-8")
+        context = load_eligibility_context(
+            signal_ids=[signal.signal_id],
+            as_of_time=CUTOFF,
+            review_root=None,
+            portfolio_root=None,
+            evaluation_root=None,
+            red_team_root=tmp_path,
+            eligibility_root=None,
+        )
+        found = context.guardrail_violations_by_signal_id.get(signal.signal_id, [])
+        return [v.guardrail_violation_id for v in found]
+
+    real = _violation(signal)
+    assert blocking_ids(real) == [real.guardrail_violation_id]
+    assert blocking_ids(real.model_copy(update={"from_adversarial_input": True})) == []
 
 
 def test_signal_not_yet_effective_is_a_hard_block() -> None:

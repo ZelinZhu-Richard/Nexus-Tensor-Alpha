@@ -45,6 +45,32 @@ def latest_review_decision(decisions: list[ReviewDecision]) -> ReviewDecision | 
     return max(decisions, key=lambda decision: (decision.decided_at, decision.review_decision_id))
 
 
+def signal_status_at_cutoff(
+    *, signal: Signal, review_decisions: list[ReviewDecision], as_of_time: datetime
+) -> SignalStatus:
+    """Return the signal's status as it stood at the cutoff.
+
+    Reviews overwrite ``Signal.status`` in place, so a signal changed after the cutoff carries
+    a status from the future. Its status is then rebuilt from the in-cutoff review decisions.
+    An escalation does not change the status, so it is skipped.
+    """
+
+    if signal.updated_at <= as_of_time:
+        return signal.status
+    deciding = latest_review_decision(
+        [
+            decision
+            for decision in review_decisions
+            if decision.decided_at <= as_of_time and decision.outcome is not ReviewOutcome.ESCALATE
+        ]
+    )
+    if deciding is None or deciding.outcome is ReviewOutcome.NEEDS_REVISION:
+        return SignalStatus.CANDIDATE
+    if deciding.outcome is ReviewOutcome.REJECT:
+        return SignalStatus.REJECTED
+    return SignalStatus.APPROVED
+
+
 def latest_override(
     overrides: list[SignalEligibilityOverride],
     *,
@@ -108,6 +134,9 @@ def evaluate_signal_eligibility(
         v for v in guardrail_violations if v.created_at <= as_of_time and v.blocking
     ]
     overrides = [o for o in overrides if o.decided_at <= as_of_time]
+    status = signal_status_at_cutoff(
+        signal=signal, review_decisions=review_decisions, as_of_time=as_of_time
+    )
 
     reasons: list[EligibilityReasonDetail] = []
 
@@ -133,13 +162,13 @@ def evaluate_signal_eligibility(
             signal_ids,
         )
 
-    if signal.status is SignalStatus.REJECTED:
+    if status is SignalStatus.REJECTED:
         add(
             SignalEligibilityReason.SIGNAL_REVIEW_REJECTED,
             "Signal status is rejected.",
             signal_ids,
         )
-    if signal.status is SignalStatus.EXPIRED or (
+    if status is SignalStatus.EXPIRED or (
         signal.expires_at is not None and signal.expires_at <= as_of_time
     ):
         add(
@@ -176,7 +205,7 @@ def evaluate_signal_eligibility(
                 SignalEligibilityReason.SIGNAL_NOT_REVIEW_APPROVED,
                 (
                     "No persisted review decision exists for this signal at the cutoff."
-                    if signal.status is not SignalStatus.APPROVED
+                    if status is not SignalStatus.APPROVED
                     else "Signal status says approved but no persisted review decision backs it."
                 ),
                 signal_ids,
@@ -199,7 +228,7 @@ def evaluate_signal_eligibility(
                 "Latest review decision escalated the signal without approval.",
                 [signal.signal_id, review_decision.review_decision_id],
             )
-        elif signal.status is not SignalStatus.APPROVED:
+        elif status is not SignalStatus.APPROVED:
             add(
                 SignalEligibilityReason.SIGNAL_NOT_REVIEW_APPROVED,
                 "An approve decision exists but the signal status was not moved to approved.",

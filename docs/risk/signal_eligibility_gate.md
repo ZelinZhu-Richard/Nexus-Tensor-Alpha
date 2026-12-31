@@ -35,11 +35,13 @@ The policy is owned by code, in `services/eligibility_gate/policy.py`, and its v
 | `effective_at <= cutoff` | `signal_not_yet_effective` | blocked | no |
 | Feature and evidence lineage present | `incomplete_lineage` | blocked | no |
 | No blocking evaluation `FailureCase` targets it | `blocking_evaluation_failure` | blocked | no |
-| No blocking red-team `GuardrailViolation` targets it | `blocking_red_team_violation` | blocked | no |
+| No blocking red-team `GuardrailViolation` on the real signal targets it | `blocking_red_team_violation` | blocked | no |
 | In the explicitly selected signal set, when one was passed | `not_in_selected_set` | blocked | no |
 | Arbitration did not withhold a primary selection | `arbitration_withheld` | blocked | no |
 
 `approved` status alone is not trusted. A hand-edited status with no persisted review decision stays ineligible.
+
+Red-team scenarios corrupt an in-memory clone and record what the guardrails caught. Those violations carry `from_adversarial_input=true` and never count against the real signal. Violations saved before this field existed still block; rerun the suite in a clean workspace to clear them.
 
 ## Stop Kinds
 
@@ -67,6 +69,7 @@ The final 30-day proof appendix uses one override (reviewer `final_proof_pm`) fo
 ## Point-In-Time Rules
 
 - Review decisions, failure cases, violations, and overrides count only if they are dated at or before the cutoff. The comparison is inclusive.
+- Reviews overwrite a signal's status in place. When a signal was changed after the cutoff, the gate rebuilds its status from the review decisions dated at or before the cutoff, so a later rejection cannot block a historical replay.
 - The cutoff is the workflow `as_of_time`. Without one, the decision is made at the injected clock's `now()`, because latest-artifact mode is already flagged as not replay-safe.
 - Decision IDs are deterministic: `sigelig_` plus a hash of policy version, signal, cutoff, selection, and the IDs of every input artifact. The same inputs always produce the same ID. A new override produces a new decision instead of overwriting the old one.
 
@@ -84,6 +87,7 @@ The final 30-day proof appendix uses one override (reviewer `final_proof_pm`) fo
 
 ## Remaining Gaps
 
+- `validation_status` has no dated history, so a replay uses its current value.
 - No validation producer exists, so real-path eligibility needs either one or an override.
 - Backtesting and reconciliation fall back to the latest artifact when no ID is passed.
 - Overrides are recorded through the service, not yet through an operator API action.

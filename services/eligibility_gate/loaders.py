@@ -60,7 +60,8 @@ def load_eligibility_context(
 
     The cutoff is inclusive: an artifact decided exactly at ``as_of_time`` counts. Artifacts
     targeting other signals are dropped so that one signal's findings never leak into
-    another signal's decision.
+    another signal's decision. Violations found on a red-team scenario's corrupted clone are
+    dropped too: they describe the clone, not the persisted signal.
     """
 
     wanted = set(signal_ids)
@@ -98,6 +99,7 @@ def load_eligibility_context(
                 violation.target_type == SIGNAL_TARGET_TYPE
                 and violation.target_id in wanted
                 and violation.created_at <= as_of_time
+                and not violation.from_adversarial_input
             ):
                 context.guardrail_violations_by_signal_id.setdefault(
                     violation.target_id, []
