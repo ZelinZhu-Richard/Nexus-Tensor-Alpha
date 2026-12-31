@@ -137,6 +137,10 @@ Day 5 signals are:
 
 `Signal.stance` is a research-layer view classification. It is not a position instruction.
 
+## Downstream Eligibility
+
+Portfolio construction never reads signal status directly. It consumes a persisted `SignalEligibilityDecision` per signal (`libraries/schemas/eligibility.py`), produced by `services/eligibility_gate` under a versioned policy. A missing decision counts as ineligible. See `docs/risk/signal_eligibility_gate.md`.
+
 ## Ablation Views
 
 Supported ablation enums:

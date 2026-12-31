@@ -29,6 +29,7 @@ from libraries.schemas import (
     SelectionConflict,
     SelectionRule,
     Signal,
+    SignalEligibilityDecision,
     SignalStatus,
     StrictModel,
     SupportingEvidenceLink,
@@ -163,6 +164,11 @@ def default_selection_rules(*, clock: Clock, workflow_run_id: str) -> list[Selec
     now = clock.now()
     rule_specs = [
         (
+            "explicit_eligibility_required",
+            "candidate_intake",
+            "Signals must carry an eligible or eligible-by-override decision under the active signal eligibility policy.",
+        ),
+        (
             "directional_signal_required",
             "candidate_intake",
             "Signals must express a directional positive or negative stance.",
@@ -237,8 +243,13 @@ def build_portfolio_selection(
     as_of_time: datetime,
     clock: Clock,
     workflow_run_id: str,
+    eligibility_by_signal_id: dict[str, SignalEligibilityDecision],
 ) -> PortfolioSelectionBuildResult:
-    """Select inspectable proposal candidates and persist explicit construction reasoning."""
+    """Select inspectable proposal candidates and persist explicit construction reasoning.
+
+    Every candidate must have an eligible decision in ``eligibility_by_signal_id``. A missing
+    decision is treated as ineligible: the gate fails closed.
+    """
 
     selection_rules = default_selection_rules(clock=clock, workflow_run_id=workflow_run_id)
     rule_id_by_name = {rule.rule_name: rule.selection_rule_id for rule in selection_rules}
@@ -327,28 +338,48 @@ def build_portfolio_selection(
     ranked_candidates: list[_CandidateContext] = []
     for signal in inputs.signals:
         candidate_assumptions = _candidate_assumptions(inputs=inputs, signal=signal)
-        if signal.status not in {SignalStatus.CANDIDATE, SignalStatus.APPROVED}:
+        eligibility = eligibility_by_signal_id.get(signal.signal_id)
+        if eligibility is None or not eligibility.is_eligible:
+            if eligibility is None:
+                eligibility_reasons = [
+                    ProposalRejectionReason(
+                        reason_code="eligibility_decision_missing",
+                        message="No signal eligibility decision was recorded; the gate fails closed.",
+                        blocking=True,
+                        related_constraint_ids=[],
+                        related_artifact_ids=[signal.signal_id],
+                    )
+                ]
+            else:
+                eligibility_reasons = [
+                    ProposalRejectionReason(
+                        reason_code=f"eligibility_{detail.reason.value}",
+                        message=detail.message,
+                        blocking=True,
+                        related_constraint_ids=[],
+                        related_artifact_ids=sorted(
+                            {
+                                signal.signal_id,
+                                eligibility.signal_eligibility_decision_id,
+                                *detail.related_artifact_ids,
+                            }
+                        ),
+                    )
+                    for detail in eligibility.reasons
+                ]
+            stop_label = eligibility.stop_kind.value if eligibility is not None else "blocked"
             construction_decisions.append(
                 _build_rejected_construction_decision(
                     summary_id=summary_id,
                     company_id=inputs.company_id,
                     signal=signal,
-                    rule_ids=[rule_id_by_name["base_weight_from_signal_maturity"]],
-                    rejection_reasons=[
-                        ProposalRejectionReason(
-                            reason_code="signal_status_ineligible",
-                            message=(
-                                f"Signal status `{signal.status.value}` is not eligible for portfolio construction."
-                            ),
-                            blocking=True,
-                            related_constraint_ids=[],
-                            related_artifact_ids=[signal.signal_id],
-                        )
-                    ],
+                    rule_ids=[rule_id_by_name["explicit_eligibility_required"]],
+                    rejection_reasons=eligibility_reasons,
                     constraint_results=[],
                     assumptions=candidate_assumptions,
                     summary=(
-                        f"Rejected signal `{signal.signal_id}` because status `{signal.status.value}` is not eligible for portfolio construction."
+                        f"Rejected signal `{signal.signal_id}` because it is not eligible for "
+                        f"portfolio construction (stop_kind={stop_label})."
                     ),
                     clock=clock,
                     workflow_run_id=workflow_run_id,

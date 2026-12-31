@@ -3,7 +3,12 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
-from libraries.schemas import ReviewTargetType, WorkflowStatus
+from libraries.schemas import (
+    ArtifactSelectionMode,
+    DownstreamStopKind,
+    ReviewTargetType,
+    WorkflowStatus,
+)
 from libraries.time import FrozenClock
 from pipelines.daily_operations import run_daily_workflow
 
@@ -68,8 +73,23 @@ def test_daily_workflow_runs_local_stack_and_stops_at_review_gate(tmp_path: Path
     )
     assert paper_trade_step.status is WorkflowStatus.ATTENTION_REQUIRED
     assert paper_trade_step.manual_intervention_requirement is not None
+    # The default daily run's candidate signal is neither review-approved nor validated, so
+    # the eligibility gate leaves no eligible signal and the stop is a typed hard block,
+    # not the normal review-bound stop.
     assert paper_trade_step.manual_intervention_requirement.gate_reason.startswith(
-        "Review-bound stop:"
+        "Blocked stop:"
+    )
+    assert paper_trade_step.manual_intervention_requirement.stop_kind is DownstreamStopKind.BLOCKED
+    assert response.portfolio_workflow.stop_kind is DownstreamStopKind.BLOCKED
+    assert response.portfolio_workflow.selected_artifacts is not None
+    assert (
+        response.portfolio_workflow.selected_artifacts.selection_mode
+        is ArtifactSelectionMode.EXPLICIT
+    )
+    assert response.portfolio_workflow.signal_eligibility_decisions
+    assert all(
+        not decision.is_eligible
+        for decision in response.portfolio_workflow.signal_eligibility_decisions
     )
     assert response.paper_trade_candidate_generation.validation_gate.validation_gate_id in (
         paper_trade_step.produced_artifact_ids
@@ -77,9 +97,8 @@ def test_daily_workflow_runs_local_stack_and_stops_at_review_gate(tmp_path: Path
     assert response.paper_trade_candidate_generation.validation_gate.validation_gate_id in (
         response.workflow_execution.produced_artifact_ids
     )
-    assert "paper_trade_stop_kind=review_bound" in response.paper_trade_candidate_generation.notes
-    assert any("paper_trade_stop_kind=review_bound" == note for note in paper_trade_step.notes)
-    assert any("review-bound approval gate" in note for note in paper_trade_step.notes)
+    assert "paper_trade_stop_kind=blocked" in response.paper_trade_candidate_generation.notes
+    assert any("paper_trade_stop_kind=blocked" == note for note in paper_trade_step.notes)
     assert any(step.child_run_summary_ids for step in response.run_steps)
     assert any((artifact_root / "reporting" / "risk_summaries").glob("*.json"))
     assert any((artifact_root / "reporting" / "proposal_scorecards").glob("*.json"))

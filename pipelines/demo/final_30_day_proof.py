@@ -22,6 +22,7 @@ from libraries.schemas import (
     ReviewTargetType,
     RiskWarningRelevance,
     RunSummary,
+    SignalEligibilityReason,
     StrictModel,
     ThesisAssessment,
     TradeOutcome,
@@ -36,6 +37,7 @@ from pipelines.demo.end_to_end_demo import (
     run_end_to_end_demo,
 )
 from pipelines.portfolio import run_portfolio_review_pipeline
+from services.eligibility_gate import EligibilityGateService, RecordEligibilityOverrideRequest
 from services.monitoring import (
     ListRecentRunSummariesRequest,
     MonitoringService,
@@ -87,6 +89,13 @@ class ApprovedAppendixProofBranch(StrictModel):
 
     approved_proposal_id: str = Field(description="Approved appendix proposal identifier.")
     proposal_review_decision_id: str | None = Field(default=None)
+    signal_eligibility_override_id: str = Field(
+        description="Audited reviewer override that made the appendix signal eligible."
+    )
+    signal_eligibility_decision_ids: list[str] = Field(
+        default_factory=list,
+        description="Eligibility decisions recorded for the appendix portfolio run.",
+    )
     paper_trade_id: str = Field(description="Approved appendix paper-trade identifier.")
     paper_trade_review_decision_id: str = Field(
         description="Review decision that admitted the trade into the ledger."
@@ -342,6 +351,35 @@ def _run_approved_appendix_branch(
     baseline_run_summary_ids: set[str],
 ) -> ApprovedAppendixProofBranch:
     workspace_root = demo_response.base_root
+    selected = demo_response.feature_signal.selected_artifacts
+    arbitration_decision = demo_response.feature_signal.signal_arbitration.arbitration_decision
+    primary_signal_id = (
+        arbitration_decision.selected_primary_signal_id
+        if arbitration_decision is not None
+        else None
+    )
+    if primary_signal_id is None:
+        raise ValueError("Final proof appendix requires an arbitrated primary signal.")
+    # No validation producer exists yet, so no signal can be validated through the normal
+    # path. The appendix therefore records an explicit, audited reviewer override that waives
+    # only the two overridable "process not finished" reasons for one named signal. Hard
+    # failures (invalidated, expired, blocking evaluation or red-team findings) stay blocking.
+    override_response = EligibilityGateService(clock=clock).record_override(
+        RecordEligibilityOverrideRequest(
+            signal_id=primary_signal_id,
+            reviewer_id="final_proof_pm",
+            rationale=(
+                "Final proof appendix: waive review approval and validation for the arbitrated "
+                "primary signal to exercise the downstream paper path. Not a validation claim."
+            ),
+            waived_reasons=[
+                SignalEligibilityReason.SIGNAL_NOT_REVIEW_APPROVED,
+                SignalEligibilityReason.SIGNAL_NOT_VALIDATED,
+            ],
+            eligibility_root=workspace_root / "eligibility",
+            audit_root=workspace_root / "audit",
+        )
+    )
     approved_pipeline_response = run_portfolio_review_pipeline(
         signal_root=workspace_root / "signal_generation",
         signal_arbitration_root=workspace_root / "signal_arbitration",
@@ -357,6 +395,8 @@ def _run_approved_appendix_branch(
         assumed_reference_prices={"APEX": 102.0},
         requested_by=requested_by,
         clock=clock,
+        selected_signal_ids=[primary_signal_id],
+        signal_bundle_id=selected.signal_bundle_id,
     )
     if not approved_pipeline_response.paper_trades:
         raise ValueError("Final proof appendix expected at least one paper trade candidate.")
@@ -488,6 +528,11 @@ def _run_approved_appendix_branch(
             if approved_pipeline_response.review_decision is not None
             else None
         ),
+        signal_eligibility_override_id=override_response.override.signal_eligibility_override_id,
+        signal_eligibility_decision_ids=[
+            decision.signal_eligibility_decision_id
+            for decision in approved_pipeline_response.portfolio_workflow.signal_eligibility_decisions
+        ],
         paper_trade_id=approved_trade.paper_trade_id,
         paper_trade_review_decision_id=trade_approval.review_decision.review_decision_id,
         paper_position_state_id=position_state.paper_position_state_id,
@@ -504,7 +549,8 @@ def _run_approved_appendix_branch(
             *close_response.notes,
             *outcome_response.notes,
             *daily_summary_response.notes,
-            "This appendix requires explicit proposal approval and explicit paper-trade approval.",
+            "This appendix requires an audited signal eligibility override, explicit proposal approval, and explicit paper-trade approval.",
+            "eligibility_outcome=eligible_by_override",
             "This appendix does not imply automatic downstream promotion from the default review-bound demo.",
         ],
     )
@@ -541,3 +587,7 @@ def _load_ids(directory: Path, model_cls: type[StrictModel], field_name: str) ->
         getattr(model, field_name)
         for model in load_local_models(directory, model_cls)
     }
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

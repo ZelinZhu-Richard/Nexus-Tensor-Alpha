@@ -7,7 +7,7 @@ from pydantic import Field
 
 from libraries.config import get_settings
 from libraries.core import resolve_artifact_workspace, resolve_artifact_workspace_from_stage_root
-from libraries.schemas import AblationView, StrictModel
+from libraries.schemas import AblationView, ArtifactSelectionMode, SelectedArtifactSet, StrictModel
 from libraries.time import Clock, SystemClock
 from services.feature_store import (
     FeatureStoreService,
@@ -38,6 +38,12 @@ class FeatureSignalPipelineResponse(StrictModel):
     signal_arbitration: RunSignalArbitrationResponse = Field(
         description="Deterministic signal calibration and arbitration output."
     )
+    selected_artifacts: SelectedArtifactSet = Field(
+        description=(
+            "Exact research brief, signal, and bundle IDs this run produced, for downstream "
+            "stages to consume explicitly instead of re-resolving the latest artifacts."
+        )
+    )
 
 
 def run_feature_signal_pipeline(
@@ -50,8 +56,14 @@ def run_feature_signal_pipeline(
     ablation_view: AblationView = AblationView.TEXT_ONLY,
     requested_by: str = "pipeline_feature_signal_generation",
     clock: Clock | None = None,
+    research_brief_id: str | None = None,
 ) -> FeatureSignalPipelineResponse:
-    """Run the Day 5 deterministic feature and signal workflow."""
+    """Run the Day 5 deterministic feature and signal workflow.
+
+    Stages are chained by explicit IDs: signal generation consumes exactly the features this
+    run's feature mapping produced, and the response carries a ``SelectedArtifactSet`` for
+    portfolio construction.
+    """
 
     workspace_anchor = output_root or research_root or parsing_root
     workspace = (
@@ -75,6 +87,7 @@ def run_feature_signal_pipeline(
             company_id=company_id,
             as_of_time=as_of_time,
             ablation_view=ablation_view,
+            research_brief_id=research_brief_id,
             requested_by=requested_by,
         )
     )
@@ -86,6 +99,12 @@ def run_feature_signal_pipeline(
             company_id=feature_mapping.company_id,
             as_of_time=as_of_time,
             ablation_view=ablation_view,
+            research_brief_id=research_brief_id,
+            feature_ids=(
+                [feature.feature_id for feature in feature_mapping.features]
+                if feature_mapping.features
+                else None
+            ),
             requested_by=requested_by,
         )
     )
@@ -99,8 +118,25 @@ def run_feature_signal_pipeline(
             requested_by=requested_by,
         )
     )
+    bundle = signal_arbitration.signal_bundle
+    decision = signal_arbitration.arbitration_decision
+    selected_artifacts = SelectedArtifactSet(
+        selection_mode=ArtifactSelectionMode.EXPLICIT,
+        research_brief_id=research_brief_id,
+        signal_ids=sorted(signal.signal_id for signal in signal_generation.signals),
+        signal_bundle_id=bundle.signal_bundle_id if bundle is not None else None,
+        arbitration_decision_id=(
+            decision.arbitration_decision_id if decision is not None else None
+        ),
+        notes=(
+            []
+            if research_brief_id is not None
+            else ["research_brief_id not supplied; feature mapping used the newest in-cutoff brief."]
+        ),
+    )
     return FeatureSignalPipelineResponse(
         feature_mapping=feature_mapping,
         signal_generation=signal_generation,
         signal_arbitration=signal_arbitration,
+        selected_artifacts=selected_artifacts,
     )

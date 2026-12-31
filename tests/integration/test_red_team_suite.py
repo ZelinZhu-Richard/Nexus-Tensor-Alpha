@@ -34,6 +34,7 @@ from services.backtesting.ablation import (
     load_strategy_inputs,
 )
 from services.red_team import RedTeamService, RunRedTeamSuiteRequest
+from tests.conftest import grant_signal_overrides
 
 FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "ingestion"
 PRICE_FIXTURE_PATH = (
@@ -156,6 +157,7 @@ def _build_stack(*, artifact_root: Path) -> None:
         ),
         clock=FrozenClock(FIXED_NOW),
     )
+    grant_signal_overrides(artifact_root, decided_at=FIXED_NOW)
     run_portfolio_review_pipeline(
         signal_root=artifact_root / "signal_generation",
         research_root=artifact_root / "research",

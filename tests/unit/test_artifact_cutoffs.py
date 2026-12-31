@@ -4,7 +4,9 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from libraries.schemas import GuidanceChange, ResearchBrief, Signal
+import pytest
+
+from libraries.schemas import ArtifactSelectionMode, GuidanceChange, ResearchBrief, Signal
 from libraries.time import FrozenClock
 from pipelines.daily_research import run_hypothesis_workflow_pipeline
 from pipelines.document_processing import (
@@ -116,6 +118,102 @@ def test_portfolio_loader_respects_as_of_time(tmp_path: Path) -> None:
     loaded_signal_ids = {signal.signal_id for signal in loaded.signals}
     assert later_signal_id not in loaded_signal_ids
     assert all(signal.effective_at <= CUTOFF_TIME for signal in loaded.signals)
+
+
+def test_explicit_research_brief_id_beats_newer_brief(tmp_path: Path) -> None:
+    artifact_root = tmp_path / "artifacts"
+    _build_ingestion_and_parsing(artifact_root=artifact_root, clock_time=BASE_TIME)
+    run_hypothesis_workflow_pipeline(
+        ingestion_root=artifact_root / "ingestion",
+        parsing_root=artifact_root / "parsing",
+        output_root=artifact_root / "research",
+        clock=FrozenClock(BASE_TIME),
+    )
+    original_brief_id = next(
+        (artifact_root / "research" / "research_briefs").glob("*.json")
+    ).stem
+    _duplicate_research_brief_with_later_timestamp(
+        research_root=artifact_root / "research",
+        later_time=LATER_TIME,
+    )
+
+    latest = load_feature_mapping_inputs(
+        research_root=artifact_root / "research",
+        parsing_root=artifact_root / "parsing",
+    )
+    explicit = load_feature_mapping_inputs(
+        research_root=artifact_root / "research",
+        parsing_root=artifact_root / "parsing",
+        research_brief_id=original_brief_id,
+    )
+
+    assert latest.research_brief is not None
+    assert latest.research_brief.research_brief_id == f"{original_brief_id}_later"
+    assert explicit.research_brief is not None
+    assert explicit.research_brief.research_brief_id == original_brief_id
+    with pytest.raises(ValueError, match="was not found"):
+        load_feature_mapping_inputs(
+            research_root=artifact_root / "research",
+            parsing_root=artifact_root / "parsing",
+            research_brief_id=f"{original_brief_id}_later",
+            as_of_time=CUTOFF_TIME,
+        )
+
+
+def test_portfolio_loader_records_explicit_selection_and_latest_fallback(tmp_path: Path) -> None:
+    artifact_root = tmp_path / "artifacts"
+    _build_ingestion_and_parsing(artifact_root=artifact_root, clock_time=BASE_TIME)
+    run_hypothesis_workflow_pipeline(
+        ingestion_root=artifact_root / "ingestion",
+        parsing_root=artifact_root / "parsing",
+        output_root=artifact_root / "research",
+        clock=FrozenClock(BASE_TIME),
+    )
+    pipeline = run_feature_signal_pipeline(
+        research_root=artifact_root / "research",
+        parsing_root=artifact_root / "parsing",
+        output_root=artifact_root / "signal_generation",
+        clock=FrozenClock(BASE_TIME),
+    )
+    later_signal_id = _duplicate_signal_with_later_timestamp(
+        signal_root=artifact_root / "signal_generation",
+        later_time=LATER_TIME,
+    )
+    selected = pipeline.selected_artifacts
+
+    explicit = load_portfolio_inputs(
+        signal_root=artifact_root / "signal_generation",
+        research_root=artifact_root / "research",
+        ingestion_root=artifact_root / "ingestion",
+        backtesting_root=None,
+        signal_arbitration_root=artifact_root / "signal_arbitration",
+        selected_signal_ids=selected.signal_ids,
+        signal_bundle_id=selected.signal_bundle_id,
+    )
+    fallback = load_portfolio_inputs(
+        signal_root=artifact_root / "signal_generation",
+        research_root=artifact_root / "research",
+        ingestion_root=artifact_root / "ingestion",
+        backtesting_root=None,
+        signal_arbitration_root=artifact_root / "signal_arbitration",
+    )
+
+    assert selected.selection_mode is ArtifactSelectionMode.EXPLICIT
+    assert selected.signal_ids
+    assert {signal.signal_id for signal in explicit.signals} == set(selected.signal_ids)
+    assert later_signal_id not in {signal.signal_id for signal in explicit.signals}
+    assert explicit.selected_artifacts.selection_mode is ArtifactSelectionMode.EXPLICIT
+    assert explicit.selected_artifacts.signal_bundle_id == selected.signal_bundle_id
+    assert later_signal_id in {signal.signal_id for signal in fallback.signals}
+    assert fallback.selected_artifacts.selection_mode is ArtifactSelectionMode.LATEST_FALLBACK
+    with pytest.raises(ValueError, match="Selected signals were not found"):
+        load_portfolio_inputs(
+            signal_root=artifact_root / "signal_generation",
+            research_root=artifact_root / "research",
+            ingestion_root=artifact_root / "ingestion",
+            backtesting_root=None,
+            selected_signal_ids=["sig_does_not_exist"],
+        )
 
 
 def _build_ingestion_and_parsing(*, artifact_root: Path, clock_time: datetime) -> None:

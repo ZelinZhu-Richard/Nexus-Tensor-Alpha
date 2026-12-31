@@ -46,8 +46,14 @@ def load_signal_generation_inputs(
     research_root: Path | None,
     company_id: str | None = None,
     as_of_time: datetime | None = None,
+    research_brief_id: str | None = None,
+    feature_ids: list[str] | None = None,
 ) -> LoadedSignalGenerationInputs:
-    """Load Day 5 candidate features and optional Day 4 research context for one company."""
+    """Load Day 5 candidate features and optional Day 4 research context for one company.
+
+    ``feature_ids`` and ``research_brief_id`` pin the exact upstream artifacts. Without them
+    the loader uses all in-cutoff company features and the newest in-cutoff brief.
+    """
 
     ensure_directory_exists(feature_root, label="feature root")
     features = _apply_feature_cutoff(
@@ -61,6 +67,18 @@ def load_signal_generation_inputs(
     )
     resolved_company_id = _resolve_company_id(company_id=company_id, features=features)
     company_features = [feature for feature in features if feature.company_id == resolved_company_id]
+    if feature_ids is not None:
+        missing_feature_ids = sorted(
+            set(feature_ids) - {feature.feature_id for feature in company_features}
+        )
+        if missing_feature_ids:
+            raise ValueError(
+                "Selected features were not found under the current cutoff: "
+                + ", ".join(missing_feature_ids)
+            )
+        company_features = [
+            feature for feature in company_features if feature.feature_id in set(feature_ids)
+        ]
     if not company_features:
         raise ValueError(f"No features were found for `{resolved_company_id}`.")
 
@@ -81,9 +99,19 @@ def load_signal_generation_inputs(
             as_of_time=as_of_time,
         )
 
-        research_brief = _find_latest(
-            [brief for brief in research_briefs if brief.company_id == resolved_company_id]
-        )
+        company_briefs = [
+            brief for brief in research_briefs if brief.company_id == resolved_company_id
+        ]
+        if research_brief_id is not None:
+            research_brief = next(
+                (b for b in company_briefs if b.research_brief_id == research_brief_id), None
+            )
+            if research_brief is None:
+                raise ValueError(
+                    f"Selected research brief `{research_brief_id}` was not found under the cutoff."
+                )
+        else:
+            research_brief = _find_latest(company_briefs)
         if research_brief is not None:
             hypothesis = _find_by_id(
                 hypotheses, "hypothesis_id", research_brief.hypothesis_id

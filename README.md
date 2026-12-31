@@ -57,6 +57,8 @@ Execution sequencing and phase intent are anchored in `PLAN.md`. Repository guar
 - point-in-time timing and availability contracts
 - candidate feature mapping and candidate signal generation
 - deterministic signal arbitration with explicit conflicts and uncertainty context
+- a signal eligibility gate: portfolio construction consumes a signal only with a persisted, point-in-time eligible decision under a versioned policy (`docs/risk/signal_eligibility_gate.md`)
+- explicit selected-artifact IDs from research brief to portfolio in the demo, final proof, and daily workflow
 - exploratory backtesting and baseline ablation
 - portfolio proposal construction with attribution and simple stress scenarios
 - operator review queue, notes, and review decisions
@@ -222,7 +224,7 @@ make daily-run
 make api
 ```
 
-Open `http://127.0.0.1:8000/docs` for the FastAPI inspection endpoints.
+Open `http://127.0.0.1:8000/docs` for the FastAPI inspection endpoints, or `http://127.0.0.1:8000/console` for the read-only research console (`apps/research_console/README.md`). Point `ARTIFACT_ROOT` at a demo or proof run, for example `ARTIFACT_ROOT=artifacts/demo_runs/final_30_day_proof make api`.
 
 See:
 

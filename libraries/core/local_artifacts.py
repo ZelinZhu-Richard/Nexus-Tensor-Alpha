@@ -53,6 +53,7 @@ class ArtifactWorkspace:
     entity_resolution_root: Path
     orchestration_root: Path
     red_team_root: Path
+    eligibility_root: Path
 
 
 def resolve_artifact_workspace(*, workspace_root: Path | None = None) -> ArtifactWorkspace:
@@ -82,6 +83,7 @@ def resolve_artifact_workspace(*, workspace_root: Path | None = None) -> Artifac
         entity_resolution_root=resolved_root / "entity_resolution",
         orchestration_root=resolved_root / "orchestration",
         red_team_root=resolved_root / "red_team",
+        eligibility_root=resolved_root / "eligibility",
     )
 
 

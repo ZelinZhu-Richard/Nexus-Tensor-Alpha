@@ -155,7 +155,13 @@ class PaperExecutionService(BaseService):
                 realism_bundle.notes,
             )
 
-        if proposal.status is not PortfolioProposalStatus.APPROVED:
+        proposal_is_blocked = bool(proposal.blocking_issues) or any(
+            check.blocking for check in proposal.risk_checks
+        )
+        # A hard block outranks a pending review: an unapproved proposal that is also
+        # blocked (for example by the signal eligibility gate) must not be labelled
+        # review-bound.
+        if proposal.status is not PortfolioProposalStatus.APPROVED and not proposal_is_blocked:
             (
                 execution_timing_rule,
                 fill_assumption,
@@ -188,7 +194,7 @@ class PaperExecutionService(BaseService):
                 realism_warnings=realism_warnings,
                 storage_locations=storage_locations,
             )
-        if proposal.blocking_issues or any(check.blocking for check in proposal.risk_checks):
+        if proposal_is_blocked:
             (
                 execution_timing_rule,
                 fill_assumption,
@@ -198,7 +204,9 @@ class PaperExecutionService(BaseService):
                 realism_notes,
             ) = build_realism_bundle(proposed_trades=[])
             storage_locations.extend(realism_storage_locations)
-            notes.append("Proposal has blocking risk checks and cannot create paper trades.")
+            notes.append(
+                "Proposal has blocking issues or blocking risk checks and cannot create paper trades."
+            )
             notes.append(
                 "This is a blocked stop, not the normal review-bound zero-trade outcome."
             )

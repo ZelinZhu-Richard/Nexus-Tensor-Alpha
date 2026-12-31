@@ -40,6 +40,7 @@ from services.operator_review import (
     OperatorReviewService,
     SyncReviewQueueRequest,
 )
+from tests.conftest import grant_signal_overrides
 
 FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "ingestion"
 PRICE_FIXTURE_PATH = (
@@ -172,6 +173,7 @@ def test_operator_review_pipeline_handles_paper_trade_after_explicit_approval(
     signal_payload["validation_status"] = DerivedArtifactValidationStatus.VALIDATED.value
     signal_path.write_text(json.dumps(signal_payload, indent=2), encoding="utf-8")
 
+    grant_signal_overrides(artifact_root, decided_at=FIXED_NOW)
     run_portfolio_review_pipeline(
         signal_root=artifact_root / "signal_generation",
         research_root=artifact_root / "research",
@@ -316,6 +318,7 @@ def _build_full_stack(*, artifact_root: Path) -> None:
         backtest_config=_backtest_config(),
         clock=FrozenClock(FIXED_NOW),
     )
+    grant_signal_overrides(artifact_root, decided_at=FIXED_NOW)
     run_portfolio_review_pipeline(
         signal_root=artifact_root / "signal_generation",
         research_root=artifact_root / "research",

@@ -130,6 +130,25 @@ def build_demo_run_result(
             scope="demo",
         ),
     ]
+    blocked_decisions = [
+        decision
+        for decision in response.portfolio_review.portfolio_workflow.signal_eligibility_decisions
+        if not decision.is_eligible
+    ]
+    if blocked_decisions:
+        reason_codes = sorted(
+            {detail.reason.value for decision in blocked_decisions for detail in decision.reasons}
+        )
+        warnings.append(
+            InterfaceWarning(
+                warning_code="signal_eligibility_blocked",
+                message=(
+                    f"{len(blocked_decisions)} candidate signal(s) failed the signal eligibility "
+                    f"gate ({', '.join(reason_codes)}); no position ideas were constructed from them."
+                ),
+                scope="demo",
+            )
+        )
     return DemoRunResult(
         workflow_name="demo_end_to_end",
         invocation_kind=invocation_kind,

@@ -232,6 +232,10 @@ class PortfolioProposal(TimestampedModel):
     exposure_summary: PortfolioExposureSummary = Field(
         description="Inspectable exposure summary for the proposal."
     )
+    signal_eligibility_decision_ids: list[str] = Field(
+        default_factory=list,
+        description="Signal eligibility decisions evaluated for this proposal's candidate signals.",
+    )
     blocking_issues: list[str] = Field(
         default_factory=list,
         description="Blocking issues preventing approval or downstream progression.",

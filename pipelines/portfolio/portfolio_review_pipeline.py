@@ -37,6 +37,7 @@ from libraries.schemas import (
     ScenarioDefinition,
     SelectionConflict,
     SelectionRule,
+    SignalEligibilityPolicy,
     StrategyToPaperMapping,
     StressTestResult,
     StressTestRun,
@@ -203,8 +204,16 @@ def run_portfolio_review_pipeline(
     assumed_reference_prices: dict[str, float] | None = None,
     requested_by: str = "pipeline_portfolio_review",
     clock: Clock | None = None,
+    selected_signal_ids: list[str] | None = None,
+    signal_bundle_id: str | None = None,
+    eligibility_policy: SignalEligibilityPolicy | None = None,
 ) -> PortfolioReviewPipelineResponse:
-    """Run the deterministic Day 7 portfolio proposal and paper-trade review pipeline."""
+    """Run the deterministic Day 7 portfolio proposal and paper-trade review pipeline.
+
+    ``selected_signal_ids`` and ``signal_bundle_id`` pin the exact upstream artifacts. When
+    omitted, the portfolio workflow records a ``latest_fallback`` selection. Every candidate
+    signal passes through the signal eligibility gate before construction.
+    """
 
     if proposal_review_outcome is not None and reviewer_id is None:
         raise ValueError("reviewer_id is required when proposal_review_outcome is supplied.")
@@ -266,6 +275,13 @@ def run_portfolio_review_pipeline(
                 company_id=company_id,
                 as_of_time=as_of_time,
                 constraints=constraints or [],
+                selected_signal_ids=selected_signal_ids,
+                signal_bundle_id=signal_bundle_id,
+                eligibility_policy=eligibility_policy,
+                review_root=workspace.review_root,
+                evaluation_root=workspace.evaluation_root,
+                red_team_root=workspace.red_team_root,
+                eligibility_root=workspace.eligibility_root,
                 requested_by=requested_by,
             )
         )

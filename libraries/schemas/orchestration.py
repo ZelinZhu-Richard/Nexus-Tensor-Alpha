@@ -7,6 +7,7 @@ from pathlib import Path
 from pydantic import Field, model_validator
 
 from libraries.schemas.base import ProvenanceRecord, StrictModel, TimestampedModel
+from libraries.schemas.eligibility import DownstreamStopKind
 from libraries.schemas.research import AblationView
 from libraries.schemas.system import WorkflowStatus
 
@@ -73,6 +74,13 @@ class ManualInterventionRequirement(StrictModel):
     operator_instructions: list[str] = Field(
         default_factory=list,
         description="Concrete instructions for the operator.",
+    )
+    stop_kind: DownstreamStopKind | None = Field(
+        default=None,
+        description=(
+            "Typed stop kind separating a normal review stop (awaiting_review) from a hard "
+            "policy block (blocked). None for legacy records."
+        ),
     )
 
     @model_validator(mode="after")

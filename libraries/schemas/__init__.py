@@ -70,6 +70,19 @@ from libraries.schemas.document_intelligence import (
     ToneMarker,
     ToneMarkerType,
 )
+from libraries.schemas.eligibility import (
+    AWAITING_REVIEW_REASONS,
+    ArtifactSelectionMode,
+    DownstreamStopKind,
+    EligibilityOutcome,
+    EligibilityReasonDetail,
+    SelectedArtifactSet,
+    SignalEligibilityDecision,
+    SignalEligibilityOverride,
+    SignalEligibilityPolicy,
+    SignalEligibilityReason,
+    stop_kind_for_reasons,
+)
 from libraries.schemas.entity_resolution import (
     CompanyAlias,
     CompanyAliasKind,
@@ -317,6 +330,17 @@ from libraries.schemas.timing import (
 )
 
 __all__ = [
+    "AWAITING_REVIEW_REASONS",
+    "ArtifactSelectionMode",
+    "DownstreamStopKind",
+    "EligibilityOutcome",
+    "EligibilityReasonDetail",
+    "SelectedArtifactSet",
+    "SignalEligibilityDecision",
+    "SignalEligibilityOverride",
+    "SignalEligibilityPolicy",
+    "SignalEligibilityReason",
+    "stop_kind_for_reasons",
     "AgentRun",
     "AgentRunStatus",
     "ActionRecommendationSummary",

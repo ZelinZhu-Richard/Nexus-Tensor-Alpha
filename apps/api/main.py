@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import FastAPI
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
 from apps.api.errors import register_exception_handlers
 from apps.api.routes import (
@@ -38,3 +42,20 @@ app.include_router(portfolio_router)
 app.include_router(review_router)
 app.include_router(reports_router)
 app.include_router(workflows_router)
+
+RESEARCH_CONSOLE_DIR = Path(__file__).resolve().parents[1] / "research_console" / "static"
+
+
+@app.get("/console", include_in_schema=False)
+def research_console_redirect() -> RedirectResponse:
+    """Redirect to the trailing-slash console path so relative asset URLs resolve."""
+
+    return RedirectResponse(url="/console/")
+
+
+# Read-only research console: static files that only call the GET routes above.
+app.mount(
+    "/console/",
+    StaticFiles(directory=RESEARCH_CONSOLE_DIR, html=True),
+    name="research_console",
+)

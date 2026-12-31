@@ -1381,6 +1381,8 @@ def _violation(
         severity=severity,
         blocking=blocking,
         message=message,
+        # Every scenario corrupts an in-memory clone, never the persisted target.
+        from_adversarial_input=True,
         related_artifact_ids=related_artifact_ids,
         recommended_mitigations=mitigations,
         provenance=build_provenance(

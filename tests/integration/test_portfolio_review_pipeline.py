@@ -8,10 +8,13 @@ from libraries.schemas import (
     AblationView,
     BacktestConfig,
     BenchmarkKind,
+    DownstreamStopKind,
+    EligibilityOutcome,
     ExecutionAssumption,
     ExperimentArtifact,
     ReviewOutcome,
     Severity,
+    SignalEligibilityReason,
     SignalStatus,
 )
 from libraries.schemas.base import ProvenanceRecord
@@ -25,6 +28,7 @@ from pipelines.document_processing import (
 )
 from pipelines.portfolio import run_portfolio_review_pipeline
 from pipelines.signal_generation import run_feature_signal_pipeline
+from tests.conftest import grant_signal_overrides
 
 FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "ingestion"
 PRICE_FIXTURE_PATH = (
@@ -72,6 +76,7 @@ def test_portfolio_review_pipeline_persists_reviewable_portfolio_artifacts(
         clock=FrozenClock(FIXED_NOW),
     )
 
+    grant_signal_overrides(artifact_root, decided_at=FIXED_NOW)
     response = run_portfolio_review_pipeline(
         signal_root=artifact_root / "signal_generation",
         research_root=artifact_root / "research",
@@ -217,6 +222,7 @@ def test_portfolio_review_pipeline_creates_paper_trades_only_after_explicit_appr
         clock=FrozenClock(FIXED_NOW),
     )
 
+    grant_signal_overrides(artifact_root, decided_at=FIXED_NOW)
     response = run_portfolio_review_pipeline(
         signal_root=artifact_root / "signal_generation",
         research_root=artifact_root / "research",
@@ -305,6 +311,7 @@ def test_portfolio_review_pipeline_surfaces_high_severity_reconciliation_attenti
         clock=FrozenClock(FIXED_NOW),
     )
 
+    grant_signal_overrides(artifact_root, decided_at=FIXED_NOW)
     response = run_portfolio_review_pipeline(
         signal_root=artifact_root / "signal_generation",
         research_root=artifact_root / "research",
@@ -315,7 +322,7 @@ def test_portfolio_review_pipeline_surfaces_high_severity_reconciliation_attenti
         reviewer_id="pm_test",
         review_notes=["Approved for paper-trade candidate creation."],
         assumed_reference_prices={"APEX": 103.0},
-        clock=FrozenClock(datetime(2026, 3, 17, 7, 0, tzinfo=UTC)),
+        clock=FrozenClock(FIXED_NOW),
     )
 
     assert response.reconciliation_report is not None
@@ -329,6 +336,71 @@ def test_portfolio_review_pipeline_surfaces_high_severity_reconciliation_attenti
         and "reconciliation_high_severity_mismatch" in payload["attention_reasons"]
         for payload in monitoring_payloads
     )
+
+
+def test_eligibility_gate_blocks_consumption_before_signal_effective_at(
+    tmp_path: Path,
+) -> None:
+    """A decision clock earlier than the signal's effective time is a leakage path.
+
+    Before the eligibility gate, this scenario reached paper trades and was only caught
+    afterwards by reconciliation. The gate now refuses it up front with a hard block that a
+    reviewer override cannot waive.
+    """
+
+    early = datetime(2026, 3, 17, 7, 0, tzinfo=UTC)
+    artifact_root = tmp_path / "artifacts"
+
+    run_fixture_ingestion_pipeline(
+        fixtures_root=FIXTURE_ROOT,
+        output_root=artifact_root / "ingestion",
+        clock=FrozenClock(FIXED_NOW),
+    )
+    run_evidence_extraction_pipeline(
+        ingestion_root=artifact_root / "ingestion",
+        output_root=artifact_root / "parsing",
+        clock=FrozenClock(FIXED_NOW),
+    )
+    run_hypothesis_workflow_pipeline(
+        ingestion_root=artifact_root / "ingestion",
+        parsing_root=artifact_root / "parsing",
+        output_root=artifact_root / "research",
+        clock=FrozenClock(FIXED_NOW),
+    )
+    run_feature_signal_pipeline(
+        research_root=artifact_root / "research",
+        parsing_root=artifact_root / "parsing",
+        output_root=artifact_root / "signal_generation",
+        clock=FrozenClock(FIXED_NOW),
+    )
+    run_backtest_pipeline(
+        signal_root=artifact_root / "signal_generation",
+        feature_root=artifact_root / "signal_generation",
+        output_root=artifact_root / "backtesting",
+        price_fixture_path=PRICE_FIXTURE_PATH,
+        backtest_config=_backtest_config(),
+        clock=FrozenClock(FIXED_NOW),
+    )
+
+    grant_signal_overrides(artifact_root, decided_at=early)
+    response = run_portfolio_review_pipeline(
+        signal_root=artifact_root / "signal_generation",
+        research_root=artifact_root / "research",
+        ingestion_root=artifact_root / "ingestion",
+        backtesting_root=artifact_root / "backtesting",
+        output_root=artifact_root / "portfolio",
+        assumed_reference_prices={"APEX": 103.0},
+        clock=FrozenClock(early),
+    )
+
+    assert response.final_position_ideas == []
+    assert response.paper_trades == []
+    decision = response.portfolio_workflow.signal_eligibility_decisions[0]
+    assert decision.outcome is EligibilityOutcome.INELIGIBLE
+    assert decision.stop_kind is DownstreamStopKind.BLOCKED
+    assert SignalEligibilityReason.SIGNAL_NOT_YET_EFFECTIVE in {
+        detail.reason for detail in decision.reasons
+    }
 
 
 def _backtest_config() -> BacktestConfig:

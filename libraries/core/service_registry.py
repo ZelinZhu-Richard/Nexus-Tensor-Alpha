@@ -7,6 +7,7 @@ from services.backtest_reconciliation import BacktestReconciliationService
 from services.backtesting import BacktestingService
 from services.daily_orchestration import DailyOrchestrationService
 from services.data_quality import DataQualityService
+from services.eligibility_gate import EligibilityGateService
 from services.entity_resolution import EntityResolutionService
 from services.evaluation import EvaluationService
 from services.experiment_registry import ExperimentRegistryService
@@ -48,6 +49,7 @@ def build_service_registry(clock: Clock | None = None) -> dict[str, BaseService]
         EvaluationService(clock=clock),
         ExperimentRegistryService(clock=clock),
         RiskEngineService(clock=clock),
+        EligibilityGateService(clock=clock),
         PortfolioConstructionService(clock=clock),
         PortfolioAnalysisService(clock=clock),
         PaperExecutionService(clock=clock),

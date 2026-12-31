@@ -77,6 +77,7 @@ from libraries.utils import (
     make_prefixed_id,
 )
 from services.audit import AuditEventRequest, AuditLoggingService
+from services.eligibility_gate.rules import signal_lineage_complete
 from services.monitoring import (
     MonitoringService,
     RecordPipelineEventRequest,
@@ -1721,12 +1722,7 @@ class OperatorReviewService(BaseService):
     def _signal_lineage_complete(self, *, signal: Signal) -> bool:
         """Return whether the minimum lineage contract for signal approval is present."""
 
-        return bool(
-            signal.feature_ids
-            and signal.lineage.feature_ids
-            and signal.lineage.supporting_evidence_link_ids
-            and signal.lineage.input_families
-        )
+        return signal_lineage_complete(signal=signal)
 
     def _apply_target_review_action(
         self,

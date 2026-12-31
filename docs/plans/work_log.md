@@ -741,6 +741,37 @@ Audit the Week 2 repo honestly, close the loosest downstream approval gaps, and 
 - broader evaluation enforcement beyond ablation
 - stronger operator attention handling
 
+## Phase 2: Signal Eligibility Gate And Read-Only Console
+
+Status: `Completed`
+
+### Goal
+
+Close the top Phase 1 trust gap: candidate signals could reach portfolio construction by convention. Add a thin operator surface that makes blocked states visible.
+
+### Implemented
+
+- `libraries/schemas/eligibility.py`: `SignalEligibilityDecision`, `SignalEligibilityOverride`, `SignalEligibilityPolicy`, `SelectedArtifactSet`, and typed `DownstreamStopKind` (`awaiting_review` vs `blocked`)
+- `services/eligibility_gate/`: versioned `signal_eligibility_v1` policy, point-in-time loaders, pure rules, deterministic decision IDs, and audited overrides that only waive the two process reasons
+- portfolio construction fails closed without an eligible decision; the proposal gets `no_eligible_signals` and `signal_eligibility_decision_ids`
+- explicit IDs flow research brief -> features -> signals -> bundle -> portfolio in the demo, final proof, and daily workflow; omitted IDs are recorded as `latest_fallback`
+- paper execution labels a blocked, unapproved proposal `blocked`, not `review_bound`
+- `GET /portfolio/signal-eligibility`, `GET /system/artifact-inventory`, and the read-only console at `/console`
+- fixed earlier bugs: `python -m pipelines.demo.final_30_day_proof` had no `__main__` entry point (so `make final-proof` did nothing); the demo and daily API routes dropped their warnings from the response envelope; stale API test expectations
+
+### Key Decisions
+
+- the policy is owned by code and versioned, like the selection and arbitration rules
+- the status field alone is not trusted: approval also needs a persisted APPROVE review decision
+- the final proof appendix uses one audited override instead of a weaker policy
+- a decision clock earlier than a signal's `effective_at` is a hard, non-overridable block; that test path previously reached reconciliation
+
+### Carry-Forward
+
+- a validation producer (roadmap item 4), so signals can become eligible without an override
+- ID-driven backtesting and reconciliation loaders
+- operator API action for overrides, with reviewer identity from an authenticated session
+
 ## Maintenance Rule
 
 When future work is completed:

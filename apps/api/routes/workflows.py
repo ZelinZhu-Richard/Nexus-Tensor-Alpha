@@ -32,6 +32,7 @@ def run_demo(request: RunDemoRequest) -> APIResponseEnvelope[DemoRunResult]:
         data=result,
         generated_at=api_clock.now(),
         notes=result.notes,
+        warnings=result.warnings,
     )
 
 
@@ -56,4 +57,5 @@ def run_daily(request: RunDailyWorkflowApiRequest) -> APIResponseEnvelope[Workfl
         data=result,
         generated_at=api_clock.now(),
         notes=result.notes,
+        warnings=result.warnings,
     )

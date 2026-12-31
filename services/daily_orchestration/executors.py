@@ -12,6 +12,7 @@ from libraries.schemas import (
     DailyPaperSummary,
     DailySystemReport,
     DataRefreshMode,
+    DownstreamStopKind,
     ManualInterventionRequirement,
     PortfolioProposalStatus,
     ProposalScorecard,
@@ -262,6 +263,12 @@ def execute_feature_signal_pipeline(state: DailyWorkflowState) -> StepExecutionO
         ablation_view=context.ablation_view,
         requested_by=context.requested_by,
         clock=context.clock,
+        research_brief_id=(
+            state.outputs.research_workflow.research_brief.research_brief_id
+            if state.outputs.research_workflow is not None
+            and state.outputs.research_workflow.research_brief is not None
+            else None
+        ),
     )
     state.outputs.feature_signal_pipeline = response
     state.resolved_company_id = response.feature_mapping.company_id
@@ -302,6 +309,16 @@ def execute_portfolio_workflow(state: DailyWorkflowState) -> StepExecutionOutcom
             output_root=context.roots.portfolio_root,
             company_id=state.resolved_company_id or context.company_id,
             as_of_time=context.as_of_time,
+            selected_signal_ids=(
+                state.outputs.feature_signal_pipeline.selected_artifacts.signal_ids
+                if state.outputs.feature_signal_pipeline is not None
+                else None
+            ),
+            signal_bundle_id=(
+                state.outputs.feature_signal_pipeline.selected_artifacts.signal_bundle_id
+                if state.outputs.feature_signal_pipeline is not None
+                else None
+            ),
             requested_by=context.requested_by,
         )
     )
@@ -486,6 +503,7 @@ def execute_paper_trade_candidate_generation(state: DailyWorkflowState) -> StepE
                     "Review the portfolio proposal, attribution, stress results, and risk checks.",
                     "Apply an explicit portfolio review decision before requesting paper-trade candidates again.",
                 ],
+                stop_kind=DownstreamStopKind.AWAITING_REVIEW,
             ),
         )
     blocked_reason = (
@@ -513,8 +531,10 @@ def execute_paper_trade_candidate_generation(state: DailyWorkflowState) -> StepE
             ],
             operator_instructions=[
                 "Inspect the portfolio proposal, blocking risk checks, and any linked validation gate artifacts.",
+                "Inspect signal eligibility decisions (GET /portfolio/signal-eligibility) for typed gate reasons.",
                 "Resolve the blocking condition before requesting paper-trade candidates again.",
             ],
+            stop_kind=DownstreamStopKind.BLOCKED,
         ),
     )
 

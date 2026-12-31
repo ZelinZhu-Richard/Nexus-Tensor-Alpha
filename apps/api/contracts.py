@@ -17,6 +17,7 @@ from libraries.schemas import (
     ReviewQueueItem,
     RunSummary,
     ServiceStatus,
+    SignalEligibilityDecision,
     StrictModel,
 )
 from libraries.schemas.research import AblationView
@@ -80,6 +81,32 @@ class PaperTradeListPayload(StrictModel):
 
     items: list[PaperTrade] = Field(default_factory=list)
     total: int = Field(description="Count of paper trades returned.")
+
+
+class SignalEligibilityDecisionListPayload(StrictModel):
+    """Artifact-backed signal eligibility decision listing payload."""
+
+    items: list[SignalEligibilityDecision] = Field(default_factory=list)
+    total: int = Field(description="Count of eligibility decisions returned.")
+    blocked_total: int = Field(description="Decisions with stop_kind=blocked.")
+    awaiting_review_total: int = Field(description="Decisions with stop_kind=awaiting_review.")
+    eligible_total: int = Field(description="Eligible or eligible-by-override decisions.")
+
+
+class PipelineStageInventory(StrictModel):
+    """Persisted artifact count for one research pipeline stage."""
+
+    stage: str = Field(description="Stable stage key, in pipeline order.")
+    label: str = Field(description="Human-readable stage label.")
+    categories: list[str] = Field(description="Artifact directories counted for the stage.")
+    artifact_count: int = Field(description="Number of persisted JSON artifacts.")
+
+
+class ArtifactInventoryPayload(StrictModel):
+    """Per-stage artifact counts for the configured artifact root."""
+
+    artifact_root: str = Field(description="Resolved artifact root that was inspected.")
+    stages: list[PipelineStageInventory] = Field(default_factory=list)
 
 
 class ReviewQueuePayload(StrictModel):

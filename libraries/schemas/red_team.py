@@ -86,6 +86,13 @@ class GuardrailViolation(TimestampedModel):
     severity: FailureSeverity = Field(description="Severity of the violation.")
     blocking: bool = Field(description="Whether the violation should fail the red-team case.")
     message: str = Field(description="Human-readable explanation of the violation.")
+    from_adversarial_input: bool = Field(
+        default=False,
+        description=(
+            "Whether the breach was found on a deliberately corrupted clone. Such a violation "
+            "shows that the guardrail works; it is not a defect in the persisted target."
+        ),
+    )
     related_artifact_ids: list[str] = Field(
         default_factory=list,
         description="Artifacts directly related to the violation.",

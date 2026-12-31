@@ -74,6 +74,7 @@ def test_unsupported_causal_claim_case_records_blocking_violation() -> None:
     assert result.red_team_case.scenario_name == "unsupported_causal_claim"
     assert result.guardrail_violations[0].guardrail_name == "claim_strength_matches_support"
     assert result.guardrail_violations[0].blocking is True
+    assert result.guardrail_violations[0].from_adversarial_input is True
     assert "must buy" in result.guardrail_violations[0].message.lower()
 
 
