@@ -2,6 +2,10 @@
 
 AI-native research operating system for evidence-backed equity research, review-bound portfolio proposals, and approval-gated paper trading.
 
+[![Watch the Nexus Tensor Alpha demo (0:40)](docs/assets/demo-video.jpg)](https://zelinzhu-richard.github.io/demos/#nexus-tensor-alpha)
+
+*Demo video, 40 seconds, with synthetic data and simulated trades. The research console in it is on the [`feat/eligibility-gate-and-console`](https://github.com/ZelinZhu-Richard/Nexus-Tensor-Alpha/tree/feat/eligibility-gate-and-console) branch, not on `main` yet.*
+
 The primary local CLI command is `nta`. The legacy `anhf` alias remains installed temporarily for compatibility while the CLI rename settles across local scripts and docs.
 
 This repository is an attempt to answer a simple question:
